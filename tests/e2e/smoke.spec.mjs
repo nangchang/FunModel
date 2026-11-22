@@ -46,6 +46,27 @@ test('가구 놓기: 내 가구·규격 가구를 누르면 놓이고 고른 상
   expect(await page.evaluate(() => [app.proj.items.length, app.store.library.length])).toEqual([7, lib]);
 });
 
+test('가구 놓기: 100mm 격자 끝을 지나 벽에 딱 맞는 빈자리를 찾는다', async ({ page }) => {
+  await page.addInitScript(([key, backup]) => localStorage.setItem(key, JSON.stringify(backup)), [KEY, {
+    v: 4, cur: 'room', projects: [{ id: 'room', room: { w: 3050, d: 2000 },
+      items: [{ id: 'left', def: 'bed', x: 762.5, z: 1000, rot: 0 }] }],
+    library: [{ id: 'bed', name: '테스트 침대', kind: 'custom', parts: [{ w: 1525, d: 2000, h: 450 }] }],
+  }]);
+  await page.goto('/');
+  await page.locator('#pbody .card', { hasText: '테스트 침대' }).locator('[data-a=add]').click();
+  expect(await page.evaluate(() => {
+    const it = app.proj.items.at(-1);
+    return [it.x, it.z, app.M.checker(app.proj)(it).why, app.ui.sel?.id === it.id];
+  })).toEqual([2287.5, 1000, null, true]);
+  await expect(page.locator('#toast')).not.toContainText('빈자리를 자동으로 찾지 못해');
+  await page.locator('#pbody [data-a=desel]').click();
+  await page.locator('#pbody .card', { hasText: '테스트 침대' }).locator('[data-a=add]').click();
+  await expect(page.locator('#toast')).toContainText('빈자리를 자동으로 찾지 못해 가운데에 놓았습니다');
+  expect(await page.evaluate(() => { const it = app.proj.items.at(-1); return [it.x, it.z]; })).toEqual([1525, 1000]);
+  await page.locator('[data-a=undo]').click();
+  expect(await items(page)).toBe(2);
+});
+
 test('검색·분류: 맞는 카드만 보이고 입력 포커스가 남는다, 분류 칩은 그 분류만', async ({ page }) => {
   await example(page);
   const q = page.locator('#pbody .q');

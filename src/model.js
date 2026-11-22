@@ -308,6 +308,33 @@ export function conflicts(proj) {
   for (const it of proj.items) { const r = chk(it); if (r.why) items.set(it.id, r.why); r.doors.forEach(d => doors.add(d)); }
   return { items, doors };
 }
+
+export function place(proj, it, x, z) { // 벽·다른 가구·기둥 가장자리가 40mm 안이면 거기에 붙이고, 아니면 격자에 맞춘다
+  const s = shape(proj, it), g = proj.room.snap || 1;
+  const others = proj.items.filter(o => o !== it).map(o => shape(proj, o)), sg = segs(proj.room, proj.walls), face = s => s.at + (s.inner ? ('NW'.includes(s.wall) ? WT : -WT) / 2 : 0), wx = sg.filter(s => 'WE'.includes(s.wall)).map(face), wz = sg.filter(s => 'NS'.includes(s.wall)).map(face); // 모든 벽 면(안쪽 벽은 선 ± WT/2)
+  const fix = (c, lo, hi, edges) => { // lo·hi: 중심에서 양쪽 가장자리까지. 비스듬히 놓은 가구는 둘이 다를 수 있다
+    let best = 40, out = Math.round((c - lo) / g) * g + lo; // 붙을 데가 없으면 왼쪽·위쪽 끝을 격자에
+    for (const e of edges) for (const v of [e + lo, e - hi]) if (Math.abs(v - c) < best) { best = Math.abs(v - c); out = v; } // 자석이 격자보다 먼저: 격자에 걸려 오른쪽·아래쪽 벽을 놓치지 않게
+    return out;
+  };
+  return [fix(x, it.x - s.minx, s.maxx - it.x, [...wx, ...others.flatMap(o => [o.minx, o.maxx]), ...proj.blocks.flatMap(b => [b.x, b.x + b.w])]), fix(z, it.z - s.minz, s.maxz - it.z, [...wz, ...others.flatMap(o => [o.minz, o.maxz]), ...proj.blocks.flatMap(b => [b.z, b.z + b.d])])];
+}
+export function freeSpot(proj, it) { // 방 가운데에서 가까운 순으로 후보를 훑어 처음 나오는 빈자리
+  const s = shape(proj, it), { w, d } = proj.room, chk = checker(proj), c = [];
+  const axis = (lo, hi) => {
+    if (hi < lo - 1e-9) return []; // 직각 회전의 소수 오차로 딱 맞는 자리가 빠지지 않게
+    const out = [lo];
+    for (let v = lo + 100; v < hi - 1e-9; v += 100) out.push(v);
+    if (hi > lo + 1e-9) out.push(hi); // 격자에서 벗어나도 반대편 벽에 딱 붙는 위치를 본다
+    return out;
+  };
+  const xs = axis(it.x - s.minx, w - (s.maxx - it.x)), zs = axis(it.z - s.minz, d - (s.maxz - it.z));
+  for (const x of xs) for (const z of zs) c.push([x, z]);
+  c.sort((a, b) => Math.hypot(a[0] - w / 2, a[1] - d / 2) - Math.hypot(b[0] - w / 2, b[1] - d / 2));
+  c.push([w / 2, d / 2]); // 격자에서 못 찾으면 안내를 띄우기 전에 가운데도 검사한다
+  return c.find(([x, z]) => !chk({ ...it, x, z }).why);
+}
+
 // 부품 중심 좌표의 문 부채꼴·서랍 사각형을 부품 높이로 늘인 각기둥. 가구와 부품을 모두 돌린 뒤의 꼭짓점과 분리축을 구한다.
 function openingPrism(p, box) {
   const [w, h, d] = box.h, hinge = p.role === 'doorR' ? w : -w, len = p.z - BACK - 20;

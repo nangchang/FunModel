@@ -116,6 +116,138 @@ test('방 목록: 마지막 방을 지우면 방 1이 생기고, 되돌리면 �
   expect(await names()).toEqual(['침실 예시']);
 });
 
+test('마지막 방 삭제 취소: 대체 방에 추가한 안쪽 벽까지 보존한다', async ({ page }) => {
+  await example(page);
+  await page.locator('[data-a=rooms]').click();
+  await page.locator('#menu [data-a=delProj]').click();
+  await page.locator('[data-a=tab][data-v=open]').click();
+  await page.locator('[data-a=addWall]').click();
+  await page.locator('#toast button').click();
+  await page.reload();
+  await page.waitForFunction(() => !!window.app);
+  expect(await page.evaluate(() => app.store.projects.map(p => [p.name, p.walls.length]))).toEqual([['침실 예시', 0], ['방 1', 1]]);
+});
+
+for (const editedFirst of [true, false]) test(`탭 간 저장: 편집한 탭을 ${editedFirst ? '먼저' : '나중에'} 닫아도 가구가 남는다`, async ({ page, context }) => {
+  await example(page);
+  await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
+  const other = await context.newPage();
+  await other.goto('/');
+  await page.locator('#pbody [data-a=add]').first().click();
+  for (const p of editedFirst ? [page, other] : [other, page]) await p.goto('about:blank');
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.app);
+  expect(await items(page)).toBe(7);
+  await page.locator('[data-a=exports]').click();
+  await expect(page.getByRole('button', { name: /충돌 사본 저장/ })).toHaveCount(0);
+});
+
+test('탭 간 저장: 두 편집을 마친 즉시 떠나도 새 탭에서 두 방 이름을 복구한다', async ({ page, context }) => {
+  await example(page);
+  await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
+  const other = await context.newPage();
+  await other.goto('/');
+  await Promise.all([page, other].map(p => p.locator('[data-a=tab][data-k=tab][data-v=room]').click()));
+  const editAndLeave = (p, name) => p.locator('[data-f="proj.name"]').evaluate((field, name) => {
+    field.value = name; field.dispatchEvent(new Event('change', { bubbles: true })); location.assign('about:blank');
+  }, name);
+  await Promise.all([editAndLeave(page, '첫 탭 이름'), editAndLeave(other, '둘째 탭 이름')]);
+  await Promise.all([page, other].map(p => p.waitForURL('about:blank')));
+  await page.goto('/');
+  await page.locator('[data-a=exports]').click();
+  const recovery = page.getByRole('button', { name: /충돌 사본 저장/ });
+  await expect(recovery).toHaveCount(1);
+  const [dl] = await Promise.all([page.waitForEvent('download'), recovery.click()]);
+  const copy = JSON.parse(readFileSync(await dl.path(), 'utf8'));
+  expect([await page.evaluate(() => app.proj.name), copy.projects[0].name].sort()).toEqual(['둘째 탭 이름', '첫 탭 이름'].sort());
+  await page.reload();
+  await page.locator('#file').setInputFiles(await dl.path());
+  await expect(page.locator('#toast')).toContainText('방 1개');
+  await page.reload();
+  await page.waitForFunction(() => !!window.app);
+  expect(await page.evaluate(() => app.store.projects.map(p => p.name).sort())).toEqual(['둘째 탭 이름', '첫 탭 이름'].sort());
+});
+
+test('탭 간 저장: 자동 저장이 겹친 뒤 편집을 계속해도 탭 하나에 최신 사본 하나만 남는다', async ({ page, context }) => {
+  await example(page);
+  await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
+  const other = await context.newPage();
+  await other.goto('/');
+  const tabs = [page, other], names = ['첫 편집', '둘째 편집'];
+  await Promise.all(tabs.map(p => p.locator('[data-a=tab][data-k=tab][data-v=room]').click()));
+  const rename = async (p, name) => { const el = p.locator('[data-f="proj.name"]'); await el.fill(name); await el.press('Tab'); };
+  await Promise.all(tabs.map((p, i) => rename(p, names[i])));
+  await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k)).projects[0].name, KEY)).not.toBe('침실 예시');
+  const mainName = await page.evaluate(k => JSON.parse(localStorage.getItem(k)).projects[0].name, KEY);
+  const main = tabs[names.indexOf(mainName)], conflict = tabs[1 - names.indexOf(mainName)];
+  await expect(conflict.locator('#toast')).toContainText('따로 보관');
+  await main.locator('[data-a=exports]').click();
+  await expect(main.getByRole('button', { name: /충돌 사본 저장/ })).toHaveCount(1);
+  await rename(conflict, '마지막 편집');
+  await conflict.goto('about:blank');
+  main.once('dialog', dialog => dialog.accept());
+  await main.getByRole('button', { name: '사본 삭제' }).click(); // 확인했던 사본보다 나중의 편집은 지우지 않는다
+  await conflict.goto('/');
+  await conflict.locator('[data-a=exports]').click();
+  await expect(conflict.getByRole('button', { name: /충돌 사본 저장/ })).toHaveText('충돌 사본 저장 · 마지막 편집');
+  expect(await conflict.evaluate(() => app.proj.name)).toBe(mainName);
+});
+
+test('기존 큰 저장본: localStorage 여유가 한 사본보다 작아도 종료 직전 변경을 복원한다', async ({ page }) => {
+  await example(page);
+  await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
+  await page.evaluate(k => {
+    const s = JSON.parse(localStorage.getItem(k)); delete s.rev;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+    const ctx = cv.getContext('2d'), pixels = ctx.createImageData(512, 512);
+    for (let i = 0; i < pixels.data.length; i += 65536) crypto.getRandomValues(pixels.data.subarray(i, i + 65536));
+    ctx.putImageData(pixels, 0, 0);
+    const pic = cv.toDataURL('image/png');
+    s.projects = [0, 1, 2].map(i => ({ ...s.projects[0], id: 'big' + i, bg: { src: pic, ar: 1, w: 3000 } })); s.cur = 'big0';
+    localStorage.setItem(k, JSON.stringify(s));
+  }, KEY);
+  await page.reload();
+  await page.locator('[data-a=tab][data-k=tab][data-v=room]').click();
+  await page.locator('[data-f="proj.name"]').evaluate(el => { el.value = '큰 방 변경'; el.dispatchEvent(new Event('change', { bubbles: true })); location.reload(); });
+  await expect(page.locator('#pname')).toHaveText('큰 방 변경');
+  expect(await page.evaluate(() => app.store.projects.length)).toBe(3);
+});
+
+test('IndexedDB를 쓸 수 없는 탭도 종료 직전 변경을 다시 연다', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }));
+  await example(page);
+  await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
+  await page.locator('#pbody [data-a=add]').first().click();
+  await page.reload();
+  await page.waitForFunction(() => !!window.app);
+  expect(await items(page)).toBe(7);
+});
+
+test('개별 백업: 방·가구 파일에 버전을 싣고 무버전은 읽으며 미래 버전은 거절한다', async ({ page }) => {
+  await example(page);
+  await page.locator('[data-a=exports]').click();
+  const read = async button => {
+    const [d] = await Promise.all([page.waitForEvent('download'), button.click()]);
+    return JSON.parse(readFileSync(await d.path(), 'utf8'));
+  };
+  const room = await read(page.locator('#menu [data-a=json]'));
+  await page.locator('header [data-a=mode][data-v=lib]').click();
+  const lib = await read(page.locator('#pbody [data-a=lib]'));
+  const v = await page.evaluate(() => app.M.VER);
+  expect([room.v, lib.v]).toEqual([v, v]);
+  const load = json => page.locator('#file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
+  for (const f of [room, lib]) {
+    await load({ ...f, v: v + 1 });
+    await expect(page.locator('#toast')).toContainText('더 새 버전');
+  }
+  expect(await page.evaluate(() => app.store.projects.length)).toBe(1);
+  delete room.v; delete lib.v; room.name = '무버전 방'; lib.library[0].name = '무버전 가구';
+  await load(room);
+  await expect.poll(() => page.evaluate(() => app.proj.name)).toBe('무버전 방');
+  await load(lib);
+  await expect.poll(() => page.evaluate(() => app.store.library.some(d => d.name === '무버전 가구'))).toBe(true);
+});
+
 test('내보내기: 버튼이 다 있고 전체 백업·방 저장·평면도 PNG·DAE가 내려받아진다', async ({ page }) => {
   await example(page);
   await page.locator('[data-a=exports]').click();

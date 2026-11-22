@@ -12,11 +12,55 @@ const size = b => `${fmt(b.W)} × ${fmt(b.D)} × ${fmt(b.H)}`;
 
 /* ---------- 상태 ---------- */
 const KEY = 'funmodel-v2'; // v2: 가구 목록(library)이 방 밖에 하나. v1(방마다 목록)은 읽어서 합치고 원본은 그대로 둔다
+const pendingPrefix = KEY + '-pending-', writer = M.uid() + M.uid();
+let db = null, base = null, needsSave = false, seq = 0, copies = [];
+function revision(raw) { try { return JSON.parse(raw)?.rev || raw; } catch { return raw; } } // rev가 없는 예전 저장본은 원문끼리 비교
+try {
+  db = await new Promise((resolve, reject) => {
+    const open = indexedDB.open(KEY + '-edits', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('copies', { keyPath: 'writer' });
+    open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error);
+  });
+} catch { /* IndexedDB를 막은 브라우저는 localStorage에 보류 사본을 둔다 */ }
+function editTransaction(fn) { // put과 commit은 호출한 자리에서 큐에 넣는다. pagehide 뒤에는 콜백을 기다릴 수 없다
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('copies', 'readwrite');
+    tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
+    fn(tx.objectStore('copies'), tx);
+  });
+}
+// 기준본과 같은 편집만 주 저장본에 반영한다. 서로 다른 탭의 확인·쓰기는 동일한 readwrite 트랜잭션에서 직렬화된다.
+function reconcile() {
+  const apply = (rows, table, exclusive) => {
+    const local = Object.keys(localStorage).filter(k => k.startsWith(pendingPrefix)).map(k => [k, JSON.parse(localStorage.getItem(k))]);
+    const latest = new Map();
+    for (const row of [...rows, ...local.map(([, row]) => row)]) {
+      if (!latest.has(row.writer) || row.seq > latest.get(row.writer).seq) latest.set(row.writer, row);
+    }
+    copies = [];
+    for (const row of latest.values()) {
+      const current = localStorage.getItem(KEY), rev = revision(current), prefix = row.writer + '-', own = typeof rev === 'string' && rev.startsWith(prefix);
+      // 실패 후 늦게 도착한 보류본이 같은 탭의 최근 편집을 덮지 않게 한다.
+      let applied = own && +rev.slice(prefix.length) >= row.seq;
+      if (!applied && (rev === row.base || own)) try { localStorage.setItem(KEY, row.raw); applied = true; } catch { /* 남은 사본에서 복구 */ }
+      if (!applied) copies.push(row);
+      if (applied && row.writer === writer) base = revision(localStorage.getItem(KEY));
+      const old = rows.find(r => r.writer === row.writer);
+      if (old && (applied || old.seq < row.seq)) table.delete(row.writer);
+      for (const [k, r] of local) if (r.writer === row.writer && (r.seq < row.seq || (applied && exclusive))) localStorage.removeItem(k);
+      // 직렬화 수단이 모두 없는 환경은 비교·쓰기가 겹칠 수 있어 마지막 사본도 보관한다.
+    }
+  };
+  const drain = () => db ? editTransaction(table => { const r = table.getAll(); r.onsuccess = () => apply(r.result, table, true); }) : apply([], null, !!navigator.locks);
+  return navigator.locks ? navigator.locks.request(KEY, drain) : Promise.resolve().then(drain);
+}
+if (!location.hash.startsWith('#room=')) try { await reconcile(); } catch { /* 저장소를 못 쓰더라도 앱은 연다 */ }
 let locked = false; // 더 새 앱이 쓴 저장본: 예시로 시작하되 덮어쓰지 않게 저장을 막는다
 let fresh = false; // 저장본이 전혀 없음: 첫 화면(#start)에서 고르기 전까지 저장하지 않는다
 function load() {
   try {
-    const raw = localStorage.getItem(KEY) ?? localStorage.getItem('funmodel-v1');
+    const current = localStorage.getItem(KEY), raw = current ?? localStorage.getItem('funmodel-v1');
+    base = revision(current);
     fresh = raw === null;
     const r = M.readStore(JSON.parse(raw));
     if (r?.newer) locked = true; else if (r) return r;
@@ -46,7 +90,7 @@ const selPart = () => { const d = curDef(); return d?.kind === 'custom' ? d.part
 
 function setProj(p) { if (!viewing) { store.projects[store.projects.indexOf(proj)] = p; store.cur = p.id; store.library = p.library; } proj = p; } // 지금 방의 library가 곧 공용 가구 목록(보기 방의 library는 그 방 것)
 // shortcut: 스냅숏마다 밑그림(data URL, 수백 KB)까지 복사된다(최대 60개), 메모리가 문제 되면 bg를 되돌리기 기록 밖에 둔다
-function snap() { hist.undo.push(JSON.stringify(proj)); if (hist.undo.length > 60) hist.undo.shift(); hist.redo = []; }
+function snap() { needsSave = true; hist.undo.push(JSON.stringify(proj)); if (hist.undo.length > 60) hist.undo.shift(); hist.redo = []; }
 function commit(fn) { if (viewing) return; snap(); fn(); refresh(); }
 function travel(from, to) { if (!from.length || viewing) return; to.push(JSON.stringify(proj)); setProj(JSON.parse(from.pop())); refresh(); }
 function refresh() { // 모든 변경 뒤: 값 범위를 다시 맞추고(sanitize) 장면·패널·저장을 갱신
@@ -57,13 +101,25 @@ function refresh() { // 모든 변경 뒤: 값 범위를 다시 맞추고(saniti
 }
 
 let saveT = 0, toastT = 0;
-function save() { clearTimeout(saveT); saveT = setTimeout(flush, 400); }
-function flush() {
-  clearTimeout(saveT);
-  if (locked || fresh || viewing) return;
-  try { localStorage.setItem(KEY, M.dumpStore(store)); } catch { toast('저장하지 못했습니다. 브라우저 저장 공간을 확인하세요'); }
+function save() { needsSave = true; clearTimeout(saveT); saveT = setTimeout(flush, 400); }
+const pendingEdit = () => needsSave && !locked && !fresh && !viewing;
+function saveFailed() { toast('자동 저장하지 못했습니다. 내보내기에서 전체 백업을 저장하세요'); }
+function stageEdit() {
+  if (!pendingEdit()) return;
+  const row = { writer, base, seq: ++seq, raw: M.dumpStore({ ...store, rev: writer + '-' + seq }) };
+  const fallback = () => { try { localStorage.setItem(pendingPrefix + writer + '-' + row.seq, JSON.stringify(row)); } catch { needsSave = true; saveFailed(); } };
+  needsSave = false;
+  if (!db) return fallback();
+  return editTransaction((table, tx) => { table.put(row); tx.commit?.(); }).catch(fallback);
 }
-addEventListener('pagehide', flush);
+async function flush() {
+  if (!pendingEdit()) return;
+  try {
+    await stageEdit(); await reconcile();
+    if (copies.some(c => c.writer === writer)) toast('이 탭의 편집본을 따로 보관했습니다. 내보내기에서 사본을 저장하세요');
+  } catch { saveFailed(); }
+}
+addEventListener('pagehide', stageEdit);
 function toast(msg, undo) { // undo: 주면 [되돌리기] 버튼을 달고 8초 보여 준다. 사라지면 잊는다
   const el = $('#toast'), b = undo && document.createElement('button');
   el.textContent = msg;
@@ -474,7 +530,7 @@ function addItem(base) { // base가 함수면 commit 안에서 부른다(규격 
   commit(() => { const it = { ...(typeof base === 'function' ? base() : base), id: M.uid() }; [it.x, it.z] = freeSpot(it); proj.items.push(it); ui.sel = { type: 'item', id: it.id }; });
 }
 function openProject(p) {
-  flush(); proj = p; hist.undo = []; hist.redo = [];
+  proj = p; hist.undo = []; hist.redo = [];
   setProj(M.sanitize({ ...p, library: store.library })); // 공용 가구 목록을 붙인다. 그 사이 지워진 가구는 이 방에서도 빠진다
   go('room', null); save();
 }
@@ -499,6 +555,7 @@ function shot() { // 지금 화면(3D·평면)을 PNG 파일로. 선택 표시�
 let link; // 공유 링크: 내보내기 대화상자를 열 때 미리 만든다(압축이 비동기라. 클립보드는 누른 그 자리에서 써야 Safari가 받는다). undefined = 만드는 중, null = 못 만듦
 
 const menu = $('#menu'), designDef = () => (ui.mode !== 'room' ? curDef() : undefined);
+let exportCopies = []; // 대화상자를 열 때 본 사본. 열어 둔 동안 다른 탭이 더 편집할 수 있다
 const ACT = {
   mode: d => go(d.v, d.id),
   view: d => { ui.view = d.v; setView(); renderPanel(); },
@@ -549,14 +606,21 @@ const ACT = {
       <div class="row">${btn('＋ 새 방', 'newProj')}${btn('이 방 복제', 'dupProj')}${btn('이 방 삭제', 'delProj', '', 'danger')}</div></div>`;
     menu.showModal();
   },
-  exports: () => {
+  exports: async () => {
     const d = designDef();
+    try { await reconcile(); } catch { /* 저장소 접근이 막혀도 메모리의 방은 내보낸다 */ }
+    exportCopies = copies;
+    const recovery = exportCopies.map(c => {
+      const s = JSON.parse(c.raw), name = (s.projects.find(p => p.id === s.cur) || s.projects[0]).name;
+      return `<div class="row">${btn('충돌 사본 저장 · ' + esc(name), 'copyFile', `data-id="${esc(c.writer)}"`)}${btn('사본 삭제', 'delCopy', `data-id="${esc(c.writer)}"`)}</div>`;
+    }).join('');
     if (!d) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${location.origin}${location.pathname}#room=${s}`; }); }
     menu.innerHTML = `<div><h3>내보내기 — ${d ? esc(d.name) : '방 전체'}</h3><div class="row">${btn('SketchUp용 3D (.dae)', 'dae')}${d ? btn('재단 목록 (.csv)', 'csv') + btn('도면 (.svg)', 'svg')
       : btn('평면도 (.png)', 'png') + btn('평면도 인쇄·PDF', 'print') + btn('화면 이미지 (.png)', 'shot') + (navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
       ${d ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>
       <h3>공유</h3><div class="row">${btn('공유 링크 복사', 'share', '', 'pri')}</div><p class="hint">링크에 방 내용이 그대로 들어 있습니다(서버에 올라가지 않음). 고친 뒤에는 링크를 다시 만드세요.</p>`}
       <h3>백업</h3><div class="row">${btn('이 방만 저장 (.json)', 'json')}${btn('전체 백업 (.json)', 'backup')}${btn('파일에서 불러오기', 'import')}</div>
+      ${recovery && '<h3>탭 편집 복구</h3><p class="hint">충돌 사본을 파일로 저장한 뒤 새로 고침하세요. 최신 방이 열리면 파일에서 불러오기로 두 편집을 합칠 수 있습니다.</p>' + recovery}
       <p class="hint">이 방만 저장하면 그 방과 가구 목록이, 전체 백업에는 모든 방이 들어갑니다. 전체 백업을 불러오면 지우지 않고 없는 방만 더합니다.</p>
       <a class="hint" href="https://github.com/nangchang/FunModel/issues" target="_blank" rel="noopener">의견·오류 알리기</a></div>`;
     menu.showModal();
@@ -566,12 +630,13 @@ const ACT = {
   dupProj: () => { const p = M.sanitize({ ...JSON.parse(JSON.stringify(proj)), id: M.uid(), name: proj.name + ' 복사' }); store.projects.push(p); openProject(p); },
   delProj: () => { // 바로 지우고 알림에서 되돌린다. 지운 방은 알림이 떠 있는 동안 메모리에만 있다
     const gone = proj, i = store.projects.indexOf(gone), auto = store.projects.length === 1 && M.newProject('방 1', false, store.library);
+    const roomData = p => JSON.stringify({ ...p, library: undefined }), original = auto && roomData(auto);
     store.projects.splice(i, 1);
     if (auto) store.projects.push(auto);
     openProject(store.projects[0]);
     toast(`"${gone.name}" 방을 지웠습니다`, () => {
       const a = auto && store.projects.find(p => p.id === auto.id); // 방은 바뀔 때마다 새 객체(sanitize)라 id로 찾는다
-      if (a && !a.items.length && !a.openings.length) store.projects.splice(store.projects.indexOf(a), 1); // 저절로 생긴 빈 '방 1'은 같이 없앤다
+      if (a && roomData(a) === original) store.projects.splice(store.projects.indexOf(a), 1);
       store.projects.splice(Math.min(i, store.projects.length), 0, gone); openProject(gone);
     });
   },
@@ -598,9 +663,18 @@ const ACT = {
   // 공유받은 방(읽기 전용) 막대
   copyShared: () => { const p = viewing; endView(); if (fresh) { store.projects = []; fresh = false; } addProject(p); toast(`"${p.name}" 방을 내 방으로 복사했습니다`); }, // 저장본이 없던 사람은 예시 방 대신 받은 방만
   closeShared: () => { endView(); openProject(store.projects.find(p => p.id === store.cur) || store.projects[0]); if (fresh) $('#start').showModal(); },
-  json: () => download(proj.name + '.json', JSON.stringify(proj, null, 1), 'application/json'),
+  json: () => download(proj.name + '.json', JSON.stringify({ v: M.VER, ...proj }, null, 1), 'application/json'),
   backup: () => download(`FunModel 전체 백업 ${new Date().toLocaleDateString('sv')}.json`, locked ? localStorage.getItem(KEY) : M.dumpStore(store), 'application/json'), // sv = 지역 날짜 YYYY-MM-DD. 저장본과 같은 내용(잠겼으면 화면의 예시가 아니라 저장본 원문)
-  lib: () => download('가구 목록.json', JSON.stringify({ library: proj.library }, null, 1), 'application/json'), // 방 없이 가구만
+  lib: () => download('가구 목록.json', JSON.stringify({ v: M.VER, library: proj.library }, null, 1), 'application/json'), // 방 없이 가구만
+  copyFile: d => { const c = exportCopies.find(c => c.writer === d.id); if (c) download('FunModel 충돌 사본.json', c.raw, 'application/json'); },
+  delCopy: async d => {
+    const c = exportCopies.find(c => c.writer === d.id);
+    if (!c || !confirm('파일로 저장한 충돌 사본을 이 브라우저에서 삭제할까요?')) return;
+    if (db) await editTransaction(table => {
+      const r = table.get(c.writer); r.onsuccess = () => { if (r.result?.seq === c.seq) table.delete(c.writer); };
+    });
+    localStorage.removeItem(pendingPrefix + c.writer + '-' + c.seq);
+  },
   import: () => $('#file').click(),
 };
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (el) ACT[el.dataset.a]?.(el.dataset); });
@@ -674,4 +748,5 @@ if (viewing) { document.body.classList.add('viewing'); $('#shared span').textCon
 setView(); renderPanel();
 if (shareHash && !viewing) toast(shared?.newer ? '더 새 버전에서 만든 링크입니다. 새로 고침해 보세요' : '읽을 수 없는 공유 링크입니다');
 if (fresh && !viewing) $('#start').showModal(); // 예시 방을 뒤에 그려 두고 그 위에 띄운다
+if (!fresh && !viewing && !locked && copies.length) toast('저장되지 않은 탭 편집본이 있습니다. 내보내기에서 확인하세요');
 window.app = { M, ui, store, get proj() { return proj; }, get camera() { return camera; } }; // 콘솔 디버깅용

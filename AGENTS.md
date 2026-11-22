@@ -2,6 +2,10 @@
 
 This file provides guidance to coding agents when working with code in this repository.
 
+## 로컬 이슈 인계
+
+`FUN-숫자`는 이 저장소의 로컬 Issue Tracker 이슈다. 번호만 받으면 이 작업 폴더에서 먼저 `tracker resume <이슈 번호> --json`을 실행한다. 최신 결정과 다음 행동은 응답과 연결된 원문에서 확인한다. 에이전트 작업은 응답의 `base`로 시도를 시작하고 `tracker checkpoint`로 결과를 남긴다. 검토 대기·열린 질문·개발자 행동·조건 대기이면 필요한 판단이나 조건을 알린다. 이슈 번호로 원격 작업 승인을 추론하지 않는다.
+
 ## 명령
 
 ```bash

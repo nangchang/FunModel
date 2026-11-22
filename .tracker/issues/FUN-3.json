@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "id": "e92eb3dc-2949-4dac-ac8c-ab6313dea2c9",
+  "number": 3,
+  "events": [
+    {
+      "opId": "f0af029c-2b91-4699-b76a-b2b54c244ce4",
+      "requestHash": "ec6264ad30fb7c319a05495df462204ec3f60e6e16dce91ae50fd13b08c356df",
+      "at": "2026-11-22T15:18:59.323Z",
+      "actor": "developer",
+      "type": "created",
+      "data": {
+        "title": "가구 검색에서 한글 조합 중 입력과 포커스 확인",
+        "tags": [
+          "catalog"
+        ],
+        "excerpts": [
+          {
+            "path": "ROADMAP.md",
+            "section": "2단계 — 첫 5분 (2~3주)",
+            "line": 94,
+            "hash": "be45dfd7cafbd62cac772361655cf96b603b5cec88d72ee994c7cc2e29adcb8d",
+            "commit": "83deb7d9497765c8600c243d55c8ab75ba85c556",
+            "text": "- 검색은 DESIGN.md B2(`change` 때 거르기)와 달리 글자마다 거른다. 패널을 다시 그리지 않고 숨기기만 해서 포커스·한글 조합 문제를 피했다."
+          }
+        ],
+        "goal": "기존 검색 시험에서 다루지 않은 한글 조합 중 동작을 확인하고 관찰 범위를 남긴다.",
+        "refs": [
+          "tests/e2e/smoke.spec.mjs",
+          "FUN-1"
+        ],
+        "criteria": [
+          {
+            "id": "composition",
+            "text": "한글 조합 중과 확정 후의 검색 결과 및 입력 포커스를 관찰하고 검증 환경과 한계를 기록한다."
+          }
+        ],
+        "next": {
+          "kind": "agent",
+          "text": "브라우저에서 한글 조합 중·확정 후의 가구 검색과 포커스를 확인하고 결과를 검토에 넘긴다.",
+          "environment": "Chromium"
+        }
+      }
+    },
+    {
+      "opId": "88365c84-2dc4-4863-871e-5241b160e0e6",
+      "requestHash": "dd0f91bcd37a3272e7e9f1d446cccf5d464ac162d7b8eeeaf6ca616bdb9f9776",
+      "at": "2026-11-22T15:20:37.916Z",
+      "actor": "agent",
+      "type": "started",
+      "data": {
+        "attempt": "88365c84-2dc4-4863-871e-5241b160e0e6",
+        "previous": null,
+        "agent": "Codex",
+        "code": {
+          "version": 1,
+          "projectId": "dedcf4dd-f6ee-4fa0-9df9-cd4060d035ed",
+          "treeId": "d886f654f8505ed7d3eedda1220b0e07c1334c2121705012bc17f77fb97696a8",
+          "branch": "main",
+          "head": "83deb7d9497765c8600c243d55c8ab75ba85c556",
+          "at": "2026-11-22T15:20:37.950Z",
+          "fingerprint": "7f3fb7888233e14e7e55f02fde0f2d9d3129d35e42ddf1dfc307cdd48e25a881",
+          "dirty": true
+        }
+      }
+    },
+    {
+      "opId": "61e51e98-3c67-45c3-a3a5-49943f5e5b08",
+      "requestHash": "a77dcbf58ede441615d1b6e671dd32aa7d0e39d1f7fa8b050d5fc15ec43fa337",
+      "at": "2026-11-22T15:24:28.598Z",
+      "actor": "agent",
+      "type": "checkpoint",
+      "data": {
+        "attempt": "88365c84-2dc4-4863-871e-5241b160e0e6",
+        "attempted": "기존 검색·분류 시험은 fill('침대')로 완성된 값을 입력한다. 이번에는 예시 방의 가구 검색창에 Chromium CDP Input.imeSetComposition으로 ㅊ→치→침을 조합한 뒤 Input.insertText로 침을 확정하고, 같은 방식으로 ㄷ→대를 조합·확정했다. 매 단계 다음 프레임에 표시 카드 전체를 초기 60개 이름 중 검색어를 포함한 목록과 대조하고, 최초 입력 요소와 포커스·조합 이벤트를 확인했다.",
+        "observed": "표시 카드 수는 ㅊ 0개, 치 5개(김치냉장고 2개·TV 3개), 침 조합 및 확정 7개, 침ㄷ 0개, 침대 조합 및 확정 7개였다. 7단계 모두 최초 검색창에 포커스가 있었으며 blur는 0회였다. Chromium 자동화에서 관찰한 결과이며 물리 키보드·OS 한글 입력기, 다른 브라우저 및 모바일 키보드에서의 동작은 미검증이다.",
+        "checks": [
+          {
+            "criterionId": "composition",
+            "environment": "Chromium",
+            "method": "macOS 27.2.1, Playwright headless Chromium 159.0.8154.6, CDP Input.imeSetComposition·Input.insertText. 예시 방의 가구 탭에서 음절별 조합·확정 직후 표시 카드 이름과 원래 검색창의 isConnected 및 document.activeElement를 검사했다.",
+            "evidence": "ㅊ 0 → 치 5 → 침 7 → 침 확정 7 → 침ㄷ 0 → 침대 7 → 침대 확정 7. 모든 표시 이름이 초기 카드 목록의 부분 문자열 검색 결과와 일치했다. 두 음절 각각 compositionstart·compositionupdate·input(isComposing=true)·compositionend를 관찰했다. 두 compositionend의 isTrusted=false는 CDP 확정 경로의 관찰값이다. 7단계 모두 같은 입력 요소에 포커스 유지, blur·페이지 예외 0회. OS 입력기 실사용과 모바일·다른 엔진은 범위 밖이다.",
+            "result": "passed",
+            "before": {
+              "version": 1,
+              "projectId": "dedcf4dd-f6ee-4fa0-9df9-cd4060d035ed",
+              "treeId": "d886f654f8505ed7d3eedda1220b0e07c1334c2121705012bc17f77fb97696a8",
+              "branch": "main",
+              "head": "e37bdd9b456c24c6d63f1fa438430e200ba56a55",
+              "at": "2026-11-22T15:23:27.044Z",
+              "fingerprint": "7f3fb7888233e14e7e55f02fde0f2d9d3129d35e42ddf1dfc307cdd48e25a881",
+              "dirty": false
+            },
+            "fingerprint": "7f3fb7888233e14e7e55f02fde0f2d9d3129d35e42ddf1dfc307cdd48e25a881",
+            "criterionHash": "a2eb3d6d60d67a7531feafc0b0112325483e74a5dfa2838ec0275935fbf1ed40"
+          }
+        ],
+        "code": {
+          "version": 1,
+          "projectId": "dedcf4dd-f6ee-4fa0-9df9-cd4060d035ed",
+          "treeId": "d886f654f8505ed7d3eedda1220b0e07c1334c2121705012bc17f77fb97696a8",
+          "branch": "main",
+          "head": "e37bdd9b456c24c6d63f1fa438430e200ba56a55",
+          "at": "2026-11-22T15:24:28.699Z",
+          "fingerprint": "7f3fb7888233e14e7e55f02fde0f2d9d3129d35e42ddf1dfc307cdd48e25a881",
+          "dirty": false
+        }
+      }
+    },
+    {
+      "opId": "376ffc44-c118-43bb-91ec-a48b9f2e9477",
+      "requestHash": "ee3fa02b1ebc1ba2fdec456d263874229f5a298200d329603f786a2ccf0452f1",
+      "at": "2026-11-22T15:24:46.179Z",
+      "actor": "agent",
+      "type": "review",
+      "data": {
+        "attempt": "88365c84-2dc4-4863-871e-5241b160e0e6",
+        "text": "Chromium에서 침대 두 음절의 조합 중·확정 후 카드 목록과 포커스가 기대대로 유지됐다. 이 자동화 관찰 범위로 이슈를 마칠지 검토한다."
+      }
+    }
+  ]
+}

@@ -46,6 +46,39 @@ test('서랍장 재단 목록에 서랍 몸통이 들어가고 손잡이는 빠�
   assert.match(M.cutCSV(rows), /^부품,길이/);
 });
 
+test('서랍 몸통이 빠지는 치수에서 제작을 보류하고 실제로 적용할 수 있는 치수를 안내한다', () => {
+  const def = params => ({ kind: 'drawers', params });
+  const issue = params => M.productionIssue(def(params));
+  const bottoms = params => M.partsOf(def(params)).filter(p => p.name.startsWith('서랍 바닥판')).length;
+  for (const H of [350, 355]) {
+    const params = { H, rows: 4 };
+    assert.equal(bottoms(params), 0);
+    assert.match(issue(params), /356\s*mm/);
+    assert.match(issue(params), /3단/);
+  }
+  for (const params of [{ H: 356, rows: 4 }, { H: 350, rows: 3 }]) {
+    assert.equal(issue(params), '');
+    assert.equal(bottoms(params), params.rows);
+  }
+  assert.match(issue({ W: 122 }), /123\s*mm/);
+  assert.equal(issue({ W: 123 }), '');
+  const short = { W: 150, H: 100, T: 50, rows: 4 };
+  assert.match(issue(short), /356\s*mm/);
+  assert.match(issue(short), /187\s*mm/, '높이가 올라가면 판재 두께 상한도 바뀐다');
+  assert.equal(bottoms({ ...short, H: 356, W: 187 }), 4);
+  assert.match(issue({ H: 350, plinth: 1000 }), /1296\s*mm/);
+  assert.equal(bottoms({ H: 1296, plinth: 1000 }), 4);
+  assert.match(issue({ H: 350, plinth: 20000 }), /걸레받이를 54mm 이하/);
+  assert.doesNotMatch(issue({ H: 350, plinth: 20000 }), /20296/);
+  assert.equal(bottoms({ H: 350, plinth: 54 }), 4);
+  assert.match(issue({ H: 100, plinth: 20000 }), /걸레받이를 0mm로 낮추고 높이를 296mm/);
+  assert.equal(bottoms({ H: 296, plinth: 0 }), 4);
+  const saved = M.readStore({ projects: [{ room: {}, library: [def({ H: 350, rows: 4 })] }] }).library[0];
+  assert.deepEqual([saved.params.H, saved.params.rows], [350, 4]);
+  assert.equal(M.productionIssue(saved), issue({ H: 350, rows: 4 }));
+  assert.equal(M.productionIssue({ kind: 'custom', parts: [] }), '');
+});
+
 test('문·창문: 벽을 개구부 둘레로 나누고 범위를 벗어난 값은 고친다', () => {
   const p = example(), boxes = M.wallBoxes(p.room, p.openings);
   assert.equal(boxes.filter(b => b.kind === 'top').length, 2);

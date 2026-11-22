@@ -18,12 +18,16 @@ const ROLES = ['doorL', 'doorR', 'drawer'];
 const P = (name, w, d, h, x, y, z, color, hw, role) => ({ name, w: Math.max(1, Math.round(w)), d: Math.max(1, Math.round(d)), h: Math.max(1, Math.round(h)), x: Math.round(x), y: Math.round(y), z: Math.round(z), color, hw, role });
 const BACK = 6; // 뒷판·서랍 바닥판 두께
 
-function carcass(p, out) { // 옆판 2 + 상·하판 + 뒷판 + 걸레받이
-  const { W, D, H, C } = p, T = Math.min(p.T, Math.floor(Math.min(W, H) / 4)), pl = clamp(p.plinth, 0, H - 2 * T - 20), iw = W - 2 * T;
+function carcassDims(p) {
+  const T = Math.min(p.T, Math.floor(Math.min(p.W, p.H) / 4)), pl = clamp(p.plinth, 0, p.H - 2 * T - 20);
+  return { T, pl, iw: p.W - 2 * T, y0: pl + T, y1: p.H - T };
+}
+function carcass(p, out, dims = carcassDims(p)) { // 옆판 2 + 상·하판 + 뒷판 + 걸레받이
+  const { W, D, H, C } = p, { T, pl, iw } = dims;
   out.push(P('옆판 1', T, D, H, 0, 0, 0, C), P('옆판 2', T, D, H, W - T, 0, 0, C), P('상판', iw, D, T, T, H - T, 0, C), P('하판', iw, D, T, T, pl, 0, C),
     P('뒷판', iw, BACK, H - pl - 2 * T, T, pl + T, 0, C));
   if (pl > 0) out.push(P('걸레받이', iw, T, pl, T, 0, D - T - 20, C));
-  return { T, pl, iw, y0: pl + T, y1: H - T };
+  return dims;
 }
 function cabinet(p) {
   const out = [], { W, D, H } = p, { T, pl, iw, y0, y1 } = carcass(p, out), g = 3;
@@ -37,13 +41,33 @@ function cabinet(p) {
   }
   return out;
 }
+function drawerLayout(p) {
+  const dims = carcassDims(p), g = 3, n = p.rows, minBodyH = 30, clearance = 40;
+  const fh = (p.H - dims.pl - g * (n + 1)) / n, bh = fh - clearance, bw = dims.iw - 26 /* 레일 13mm×2 */, bd = p.D - BACK - 20;
+  const fixes = [], minWidth = 2 * p.T + 26 + 61;
+  if (bw <= 60) fixes.push(`가로를 ${minWidth}mm 이상으로 늘리세요.`);
+  if (bd <= 60) fixes.push(`깊이를 ${BACK + 20 + 61}mm 이상으로 늘리세요.`);
+  if (bh <= minBodyH) {
+    const perRow = clearance + minBodyH + g, space = n * perRow + g + 1;
+    const maxRows = Math.floor((p.H - dims.pl - g - 1) / perRow), height = p.plinth + space;
+    // 높이를 키울 때 걸레받이와 판재 두께의 상한이 함께 바뀌는 것도 반영한다.
+    const keepPlinth = height <= KINDS.drawers.fields.find(f => f.k === 'H').max;
+    const targetH = keepPlinth ? height : Math.max(p.H, space);
+    if (keepPlinth) fixes.push(`높이를 ${height}mm 이상으로 늘리세요.`);
+    else if (p.H >= space) fixes.push(`걸레받이를 ${p.H - space}mm 이하로 낮추세요.`);
+    else fixes.push(`걸레받이를 0mm로 낮추고 높이를 ${space}mm 이상으로 늘리세요.`);
+    if (bw > 60 && carcassDims({ ...p, H: targetH }).iw - 26 <= 60) fixes.push(`이 높이에서는 가로도 ${minWidth}mm 이상으로 늘리세요.`);
+    if (maxRows >= 1) fixes.push(`또는 서랍을 ${maxRows}단 이하로 줄이세요.`);
+  }
+  return { ...dims, g, fh, bh, bw, bd, issue: fixes.length ? '서랍 몸통을 만들 공간이 부족합니다. ' + fixes.join(' ') : '' };
+}
 function drawers(p) {
-  const out = [], { W, D, H, C, C2 } = p, { T, pl, iw } = carcass(p, out), n = p.rows, g = 3, bt = 15;
-  const fh = (H - pl - g * (n + 1)) / n, bw = iw - 26 /* 레일 13mm×2 */, bd = D - BACK - 20, bh = fh - 40, x = T + 13, z = D - bd;
+  const out = [], { W, D, C, C2 } = p, dims = drawerLayout(p), { T, pl, g, fh, bw, bd, bh } = dims, n = p.rows, bt = 15, x = T + 13, z = D - bd;
+  carcass(p, out, dims);
   for (let i = 0; i < n; i++) {
     const y = pl + g + i * (fh + g), k = n - i, by = Math.max(y + 20, pl + T + 2), hw = Math.min(160, W * .3);
     out.push(P(`서랍 앞판 ${k}`, W - 2 * g, T, fh, g, y, D, C2, false, 'drawer'), P(`손잡이 ${k}`, hw, 22, 12, (W - hw) / 2, y + fh * .6, D + T, c.black, true));
-    if (bw > 60 && bd > 60 && bh > 30) out.push(
+    if (!dims.issue) out.push(
       P(`서랍 옆판 ${k}`, bt, bd, bh, x, by, z, C), P(`서랍 옆판 ${k}`, bt, bd, bh, x + bw - bt, by, z, C),
       P(`서랍 앞뒤판 ${k}`, bw - 2 * bt, bt, bh, x + bt, by, z, C), P(`서랍 앞뒤판 ${k}`, bw - 2 * bt, bt, bh, x + bt, by, D - bt, C),
       P(`서랍 바닥판 ${k}`, bw - 2 * bt, bd - 2 * bt, BACK, x + bt, by, z + bt, C));
@@ -87,6 +111,7 @@ export const KINDS = {
 };
 
 export const paramsOf = d => Object.fromEntries(KINDS[d.kind].fields.map(f => [f.k, f.color ? hex(d.params?.[f.k]) || f.v : num(d.params?.[f.k], f.v, f.min, f.max)]));
+export const productionIssue = d => d?.kind === 'drawers' ? drawerLayout(paramsOf(d)).issue : '';
 const cache = new WeakMap(); // def.params 객체 기준. 치수를 바꿀 때는 params를 새 객체로 갈아 끼운다
 export function partsOf(def) {
   if (def.kind === 'custom') return def.parts;

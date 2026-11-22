@@ -408,6 +408,43 @@ test('설계 화면: 치수를 바꾸면 가구 크기가 바뀌고 재단 목�
   await expect(page.locator('#pbody table.cut tr').nth(1)).toBeVisible(); // 머리줄 + 부품 줄
 });
 
+test('낮은 4단 서랍장: 치수를 고치거나 되돌려야 제작 목록과 저장을 쓸 수 있다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await example(page);
+  await page.locator('header [data-a=mode][data-v=lib]').click();
+  await page.locator('#pbody [data-f="ui.defId"]', { hasText: '서랍장' }).click();
+  await page.locator('#pbody [data-a=mode][data-v=design]').click();
+  const height = page.locator('[data-f="param.H"]'), panel = page.locator('#pbody');
+  await height.fill('350'); await height.press('Tab');
+  await expect(panel.getByRole('alert')).toContainText(/356\s*mm/);
+  await expect(panel.locator('[data-a=toCustom]')).toBeDisabled();
+  await panel.locator('[data-v=cut]').click();
+  await expect(panel.getByRole('alert')).toContainText('3단');
+  await expect(panel.locator('table.cut, [data-a=csv], [data-a=nestSvg]')).toHaveCount(0);
+  await page.locator('header [data-a=exports]').click();
+  await expect(page.locator('#menu [data-a=csv]')).toBeDisabled();
+  await expect(page.locator('#menu')).toContainText('서랍 몸통');
+  await page.keyboard.press('Escape');
+  await panel.locator('[data-v=edit]').click();
+  await height.fill('356'); await height.press('Tab');
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.locator('[data-a=toCustom]')).toBeEnabled();
+  await panel.locator('[data-v=cut]').click();
+  await expect(panel.locator('table.cut tr', { hasText: '서랍 옆판' }).locator('td').last()).toHaveText('8');
+  await expect(panel.locator('table.cut tr', { hasText: '서랍 레일' }).locator('td').last()).toHaveText('4');
+  await expect(panel.locator('[data-a=nestSvg]')).toBeEnabled();
+  await page.locator('header [data-a=exports]').click();
+  const pending = page.waitForEvent('download');
+  await page.locator('#menu [data-a=csv]').click();
+  const csv = readFileSync(await (await pending).path(), 'utf8');
+  expect(csv).toMatch(/^\uFEFF부품,길이/);
+  expect(csv).toMatch(/서랍 바닥판[^\n]+,4,/);
+  expect(csv).toMatch(/서랍 레일[^\n]+,4/);
+  await page.locator('[data-a=undo]').click();
+  await expect(panel.getByRole('alert')).toContainText('서랍 몸통');
+  await expect(panel.locator('table.cut')).toHaveCount(0);
+});
+
 test('좁은 화면(360px): 헤더가 넘치지 않고 가로 스크롤이 없다', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await example(page);

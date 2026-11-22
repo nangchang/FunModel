@@ -26,8 +26,10 @@
       document.body.appendChild(bar);
     }
     bar.hidden = false;
+    var detail = String(msg || '');
+    if (!head && detail.indexOf('THREE.WebGLRenderer: Error creating WebGL context') >= 0) head = 'FunModel을 실행하려면 WebGL 2가 필요합니다.';
     bar.childNodes[0].textContent = head || '문제가 생겼습니다. 새로 고쳐도 계속되면 백업을 저장해 두세요.';
-    bar.childNodes[1].textContent = String(msg || '').slice(0, 200);
+    bar.childNodes[1].textContent = detail.slice(0, 200);
     bar.querySelector('[data-k=x]').hidden = !!keep;
   }
   window.fmBar = show;

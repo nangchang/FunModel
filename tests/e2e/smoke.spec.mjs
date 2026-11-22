@@ -33,6 +33,26 @@ test('첫 화면: 예시 방 둘러보기는 예시를 남기고, 고르기 전 
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k) !== null, KEY)).toBe(true);
 });
 
+test('WebGL 2를 시작할 수 없으면 실행 요건을 알리고 저장 원문을 백업한다', async ({ page }) => {
+  const saved = JSON.stringify({ v: 4, cur: 'room', projects: [{ id: 'room', name: '보존 방', room: { w: 3000, d: 2500, h: 2300 } }], library: [] }, null, 2);
+  await page.addInitScript(([key, saved]) => {
+    localStorage.setItem(key, saved);
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return type === 'webgl2' ? null : getContext.call(this, type, ...args);
+    };
+  }, [KEY, saved]);
+  await page.goto('/');
+  await expect.poll(() => errors).toEqual(['THREE.WebGLRenderer: Error creating WebGL context.']);
+  errors.shift(); // 이번 테스트에서만 렌더러 시작 실패를 유도한다
+
+  const alert = page.locator('#oops');
+  await expect(alert).toContainText('WebGL 2가 필요합니다');
+  const [download] = await Promise.all([page.waitForEvent('download'), alert.getByRole('button', { name: '백업 저장' }).click()]);
+  expect(readFileSync(await download.path(), 'utf8')).toBe(saved);
+  expect(await page.evaluate(key => localStorage.getItem(key), KEY)).toBe(saved);
+});
+
 test('가구 놓기: 내 가구·규격 가구를 누르면 놓이고 고른 상태, 되돌리기 한 번에 목록까지 돌아간다', async ({ page }) => {
   await example(page);
   await page.locator('#pbody [data-a=add]').first().click();
@@ -146,6 +166,34 @@ test('보기 전환: 3D ↔ 평면, 화면 맞춤, 캔버스에 무언가 그려
   await expect.poll(pos).not.toEqual(home);
   await page.locator('#fit').click();
   expect(await pos()).toEqual(home);
+});
+
+test.describe('터치 카메라', () => {
+  test.use({ hasTouch: true });
+
+  test('두 손가락 중 하나를 떼면 남은 손가락으로 계속 회전한다', async ({ page }) => {
+    await example(page);
+    const cdp = await page.context().newCDPSession(page);
+    const { x, y, width, height } = await page.locator('#c').boundingBox();
+    const point = (id, offset, dy = 0) => ({ id, x: x + width / 2 + offset, y: y + height / 2 + dy });
+    const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    const rotation = () => page.evaluate(() => app.camera.quaternion.toArray());
+    const turned = q => page.evaluate(q => app.camera.quaternion.angleTo(app.camera.quaternion.clone().fromArray(q)), q);
+
+    const home = await rotation();
+    await touch('touchStart', point(0, -80));
+    await touch('touchMove', point(0, -30, 30));
+    await expect.poll(() => turned(home)).toBeGreaterThan(.01);
+    await touch('touchEnd');
+
+    await touch('touchStart', point(0, -80), point(1, 80));
+    await touch('touchMove', point(0, -110), point(1, 110));
+    await touch('touchEnd', point(1, 110));
+    const afterLift = await rotation();
+    await touch('touchMove', point(0, -45, 45));
+    await expect.poll(() => turned(afterLift)).toBeGreaterThan(.01);
+    await touch('touchEnd');
+  });
 });
 
 test('방 목록: 새 방·복제·삭제, 삭제는 토스트에서 되돌린다', async ({ page }) => {
@@ -475,6 +523,52 @@ test('설계 화면: 치수를 바꾸면 가구 크기가 바뀌고 재단 목�
   expect(await page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId); return [d.name, app.M.bounds(app.M.partsOf(d)).W]; })).toEqual(['책상', 1500]);
   await page.locator('#pbody [data-a=tab][data-k=dtab][data-v=cut]').click();
   await expect(page.locator('#pbody table.cut tr').nth(1)).toBeVisible(); // 머리줄 + 부품 줄
+});
+
+test('부품 손잡이: 평면에서 옮기고 5도 단위로 돌리면 입력과 되돌리기에 반영된다', { tag: '@render' }, async ({ page }) => {
+  await example(page);
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  await page.locator('#pbody [data-a=newDefUI]').click();
+  await page.locator('#pbody [data-a=newDef][data-v=custom]').click();
+  await page.locator('header [data-a=view][data-v=plan]').click();
+  await page.locator('#pbody [data-a=pickPart]').click();
+
+  const point = (dx, dz = 0) => page.locator('#c').evaluate((canvas, [dx, dz]) => {
+    const { x, y, width, height } = canvas.getBoundingClientRect(), { camera, proj, ui } = app;
+    const p = proj.library.find(d => d.id === ui.defId).parts[0];
+    const center = camera.position.clone().set(p.x + p.w / 2, p.y + p.h / 2, p.z + p.d / 2).project(camera);
+    // 정사영에서 축 화살표와 고리의 반지름은 화면 높이 × 손잡이 크기 ÷ 8이다.
+    const radius = height * Math.min(2, Math.max(.8, 600 / height)) / 8;
+    return [x + (center.x + 1) * width / 2 + radius * dx, y + (1 - center.y) * height / 2 + radius * dz];
+  }, [dx, dz]);
+  const drag = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 8 });
+    await page.mouse.up();
+  };
+
+  const x = page.locator('[data-f="part.x"]'), ry = page.locator('[data-f="part.ry"]');
+  await expect(x).toHaveValue('0');
+  await frame(page);
+  await drag(await point(.85), await point(1.6));
+  await expect.poll(async () => Number(await x.inputValue())).toBeGreaterThan(0);
+  const moved = Number(await x.inputValue());
+  await expect(page.locator('[data-f="part.z"]')).toHaveValue('0');
+
+  await page.locator('#hud [data-a=gmode][data-v=rotate]').click();
+  await frame(page);
+  const ring = 1.5 * Math.SQRT1_2; // 바깥 고리는 축 화살표의 1.5배 반지름이다.
+  await drag(await point(ring, ring), await point(-ring, ring));
+  await expect.poll(async () => Math.abs(Number(await ry.inputValue()))).toBeGreaterThan(5);
+  const degrees = Number(await ry.inputValue());
+  expect(degrees / 5).toBe(Math.round(degrees / 5));
+
+  await page.locator('[data-a=undo]').click();
+  await expect(ry).toHaveValue('0');
+  await expect(x).toHaveValue(String(moved));
+  await page.locator('[data-a=undo]').click();
+  await expect(x).toHaveValue('0');
 });
 
 test('낮은 4단 서랍장: 치수를 고치거나 되돌려야 제작 목록과 저장을 쓸 수 있다', async ({ page }) => {

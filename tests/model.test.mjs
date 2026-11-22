@@ -420,6 +420,22 @@ test('ㄱ자 방: segs 6개(좌표까지), 이음매에는 벽이 없음, inside
   assert.deepEqual(M.reach(room, 5000, 3000), { x0: 0, x1: 6200, z0: 0, z1: 3600 }, '방 밖이면 감싸는 상자');
 });
 
+test('가구의 벽 거리: 중심을 가로지르는 벽 면을 기준으로 재고 파고든 쪽은 음수다', () => {
+  const gaps = (room, walls, x, z) => {
+    const p = L({ room, walls, items: [{ def: 'box', x, z }] });
+    return M.wallGaps(p, p.items[0]);
+  };
+  const room = { w: 4200, d: 3600 };
+  assert.deepEqual(gaps(room, [], 1000, 1200), { left: 800, right: 3000, top: 1000, bottom: 2200 });
+  const elbow = { parts: [{ x: 0, z: 2000, w: 4200, d: 1600 }, { x: 2200, z: 0, w: 2000, d: 2000 }] };
+  assert.deepEqual(gaps(elbow, [], 2500, 1000), { left: 100, right: 1500, top: 800, bottom: 2400 });
+  assert.deepEqual(gaps(elbow, [], 1000, 2300), { left: 800, right: 3000, top: 100, bottom: 1100 });
+  const walls = [{ dir: 'v', x: 2100, z: 0, len: 3600 }, { dir: 'h', x: 0, z: 1800, len: 4200 }];
+  assert.deepEqual(gaps(room, walls, 2250, 2200), { left: -100, right: 1750, top: 150, bottom: 1200 });
+  assert.deepEqual(gaps(room, walls, 1900, 1700), { left: 1700, right: -50, top: 1500, bottom: -150 });
+  assert.deepEqual(gaps(room, walls, 2100, 1800), { left: -250, right: -250, top: -250, bottom: -250 }, '가구 중심이 벽 중심선에 있는 경우');
+});
+
 test('ㄱ자 방의 벽 상자: 방 안을 침범하지 않고 볼록 모서리를 채운다', () => {
   const p = L({ openings: [{ type: 'door', wall: 'S', at: 2000, pos: 4800, w: 800 }] }), boxes = M.wallBoxes(p.room, p.openings).filter(b => b.kind === 'wall' || b.kind === 'top');
   const inn = M.cells(p.room).inn, cut = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.z + a.d, b.z + b.d) - Math.max(a.z, b.z));
@@ -474,6 +490,58 @@ test('ㄱ자 방의 평면도·DAE, 저장본·공유 링크 왕복에서 parts�
 // 안쪽 벽: 4200 × 3600 방을 x = 2100 세로 벽으로 나눈다
 const split = (extra = {}) => M.sanitize({ room: { w: 4200, d: 3600, h: 2400 }, walls: [{ id: 'w', dir: 'v', x: 2100, z: 0, len: 3600 }],
   library: [{ id: 'box', name: '상자', kind: 'box', params: { W: 400, D: 400, H: 400 } }, { id: 'rug', name: '러그', kind: 'box', params: { W: 1500, D: 1000, H: 10 } }, { id: 'dr', name: '서랍장', kind: 'drawers' }], ...extra });
+
+test('안쪽 문의 윗벽과 창유리는 렌더링한 두께·높이에서 가구와 열린 서랍을 막는다', () => {
+  const at = (type, x, y) => {
+    const p = split({ openings: [{ type, wall: 'W', at: 2100, pos: 1000, w: 900, h: type === 'door' ? 2000 : 900, sill: 900, swing: 'out' }],
+      items: [{ id: 'i', def: 'box', x, y, z: 1450 }] });
+    return M.conflicts(p).items.get('i') ?? null;
+  };
+  assert.equal(at('door', 1900, 1600), null, '가구가 문 높이에 딱 맞는다');
+  assert.equal(at('door', 1900, 1900), '겹침', '문 높이 위의 벽에 걸친다');
+  assert.equal(at('window', 1900, 1000), '겹침', '창유리에 걸친다');
+  assert.equal(at('window', 1880, 1000), null, '유리가 벽보다 얇아서 창틀 안쪽에 여유가 있다');
+  const drawer = y => {
+    const p = split({ openings: [{ type: 'door', wall: 'W', at: 2100, pos: 800, w: 1500, h: 1900 }],
+      items: [{ def: 'dr', x: 1560, z: 1550, y, rot: 90 }] });
+    return M.openZones(p, p.items[0]);
+  };
+  assert.ok(drawer(0).every(z => !z.blocked));
+  assert.ok(drawer(1500).some(z => z.blocked), '열리는 서랍만 문의 윗벽에 닿는다');
+});
+
+test('직접 편집한 문 회전: 경첩 쪽과 장애물 판정에 부품 회전과 가구 회전이 함께 적용된다', () => {
+  const zone = (role, ry, rot, x, z, rz = 0) => {
+    const p = M.sanitize({ room: { w: 4000, d: 4000, h: 2400 }, library: [{ id: 'c', kind: 'custom', parts: [{ w: 400, h: 200, d: 20, z: 300, role, ry, rz }] }],
+      items: [{ def: 'c', x: 2000, z: 2000, y: 800, rot }], blocks: [{ x: x - 25, z: z - 25, w: 50, d: 50, h: 1200 }] });
+    return M.openZones(p, p.items[0])[0];
+  };
+  for (const role of ['doorL', 'doorR']) {
+    const sign = role === 'doorL' ? -1 : 1;
+    assert.equal(zone(role, 0, 0, 2000 + sign * 150, 2320).blocked, true);
+    assert.equal(zone(role, 0, 0, 2000 - sign * 150, 2320).blocked, false);
+    assert.equal(zone(role, 180, 0, 2000 - sign * 150, 1680).blocked, true);
+    assert.equal(zone(role, 180, 0, 2000 + sign * 150, 2320).blocked, false);
+    assert.equal(zone(role, 180, 90, 1680, 2000 + sign * 150).blocked, true);
+  }
+  const roll = zone('doorL', 0, 90, 3800, 3800, 90);
+  assert.deepEqual([roll.y0, roll.y1].map(Math.round), [700, 1100], '옆으로 돌리면 문 폭이 열림 영역의 높이가 된다');
+});
+
+test('기울어진 서랍은 실제 열림 입체가 닿는 높이에서만 막힌다', () => {
+  const at = (y, z, lift = 800) => {
+    const p = M.sanitize({ room: { w: 4000, d: 4000, h: 2400 }, library: [
+      { id: 'c', kind: 'custom', parts: [{ w: 400, d: 20, h: 200, z: 326, rx: 45, role: 'drawer' }] },
+      { id: 'ob', kind: 'custom', parts: [{ w: 20, d: 20, h: 20 }] }],
+      items: [{ def: 'c', x: 2000, z: 2000, y: lift }, { def: 'ob', x: 2000, z, y }] });
+    return M.openZones(p, p.items[0])[0];
+  };
+  const hit = at(780, 2150);
+  assert.deepEqual([hit.y0, hit.y1].map(Math.round), [610, 964]);
+  assert.equal(hit.blocked, true);
+  assert.equal(at(940, 2260).blocked, false, '그림자와 전체 높이는 겹쳐도 기울어진 서랍 위의 상자와는 떨어진다');
+  assert.equal(at(940, 3200, 100).blocked, true, '아래로 기운 서랍은 꺼낼 때 바닥에 닿는다');
+});
 
 test('안쪽 벽 sanitize와 segs: 없으면 빈 목록, 방향·범위·길이·개수, 면마다 하나씩 덧붙이고 둘레 벽은 그대로', () => {
   assert.deepEqual([M.sanitize({ room: {} }).walls, example().walls], [[], []]);
@@ -542,6 +610,19 @@ test('안쪽 벽의 평면도·DAE, 저장본·공유 링크 왕복에서 walls 
 const hall = (extra = {}) => M.sanitize({ room: { w: 4200, d: 3600, h: 2400 }, openings: [{ type: 'door', wall: 'S', pos: 1000, w: 900 }],
   library: [{ id: 'long', name: '긴 장', kind: 'box', params: { W: 3000, D: 400, H: 900 } }, { id: 'bar', name: '가로막', kind: 'box', params: { W: 4200, D: 600, H: 300 } }, { id: 'rug', name: '러그', kind: 'box', params: { W: 4200, D: 600, H: 10 } }], ...extra });
 const area = p => M.walk(p).area;
+
+test('통로의 출입문은 폭 600mm와 높이 1800mm를 모두 확보해야 한다', () => {
+  for (const [w, h, pass] of [[300, 2100, false], [900, 1000, false], [599, 1800, false], [600, 1799, false], [600, 1800, true], [900, 2100, true]]) {
+    const o = { type: 'door', wall: 'S', w, h, pos: 1000 }, outer = M.walk(hall({ openings: [o] }));
+    assert.equal(outer.doors, 1);
+    assert.equal(outer.starts, Number(pass), `바깥문 ${w} × ${h}`);
+    assert.equal(outer.area, pass ? 0 : 15.12);
+    const inner = split({ openings: [{ type: 'door', wall: 'S', w: 900, pos: 400 }, { ...o, wall: 'W', at: 2100 }] });
+    assert.equal(M.walk(inner).area === 0, pass, `안쪽 문 ${w} × ${h}`);
+  }
+  const window = split({ openings: [{ type: 'door', wall: 'S', w: 900, pos: 400 }, { type: 'window', wall: 'W', at: 2100, pos: 1000, w: 900, h: 2200, sill: 0 }] });
+  assert.ok(M.walk(window).area > 7, '바닥까지 내려온 창유리로는 걸어갈 수 없다');
+});
 
 test('통로 보기: 문 하나인 빈 방은 다 닿고, 벽과 400mm 틈의 긴 가구 뒤는 안 닿고 700mm면 닿는다', () => {
   assert.deepEqual(M.walk(hall()), { none: [], area: 0, doors: 1, starts: 1 });

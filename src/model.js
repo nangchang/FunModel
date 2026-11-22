@@ -156,9 +156,13 @@ export function reach(room, x, z, walls = []) { // 점에서 왼쪽·오른쪽·
   // shortcut: 안쪽 벽의 문 자리도 벽으로 본다(문 너머 방까지 재지 않음), 문 너머 거리가 필요해지면 개구부 구간을 뺀다
   for (const w of walls) { // 세로 벽은 지나는 가로선(x0·x1)을, 가로 벽은 세로선(z0·z1)을 자른다
     const [a, p, q, s0] = w.dir === 'v' ? ['x', x, z, w.z] : ['z', z, x, w.x], c = w[a];
-    if (s0 <= q && q <= s0 + w.len) { if (c < p) r[a + '0'] = Math.max(r[a + '0'], c + WT / 2); else if (c > p) r[a + '1'] = Math.min(r[a + '1'], c - WT / 2); }
+    if (s0 <= q && q <= s0 + w.len) { if (c <= p) r[a + '0'] = Math.max(r[a + '0'], c + WT / 2); if (c >= p) r[a + '1'] = Math.min(r[a + '1'], c - WT / 2); }
   }
   return r;
+}
+export function wallGaps(proj, it, s = shape(proj, it)) { // 가구 가장자리와 중심선을 지나는 벽 면 사이의 거리. 벽을 넘으면 음수
+  const r = reach(proj.room, it.x, it.z, proj.walls);
+  return { left: s.minx - r.x0, right: r.x1 - s.maxx, top: s.minz - r.z0, bottom: r.z1 - s.maxz };
 }
 // 벽 좌표계(벽 조각이나 개구부의 wall·at으로): o = 벽 선 위의 원점, u = 벽을 따라가는 방향, n = 방 안쪽. s는 절대 좌표(N·S는 x, W·E는 z)
 const FRAMES = { N: r => ({ o: [0, r.at], u: [1, 0], n: [0, 1] }), S: r => ({ o: [0, r.at], u: [1, 0], n: [0, -1] }), W: r => ({ o: [r.at, 0], u: [0, 1], n: [1, 0] }), E: r => ({ o: [r.at, 0], u: [0, 1], n: [-1, 0] }) };
@@ -238,11 +242,13 @@ function hull(pts) { // 볼록 껍질(단조 사슬)
 const flat = (p, ax) => hull([0, 1, 2, 3, 4, 5, 6, 7].map(i => ax.map(k => p.c[k] + [0, 1, 2].reduce((s, j) => s + (i >> j & 1 ? 1 : -1) * p.h[j] * p.u[j][k], 0))));
 // 부품이 바닥에 드리우는 그림자(문 열림 영역과 견줄 때만 쓰므로 필요할 때 계산)
 const foot = p => (p.poly ||= flat(p, [0, 2]));
+const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+const radiusOn = (box, axis) => Math.abs(dot(box.u[0], axis)) * box.h[0] + Math.abs(dot(box.u[1], axis)) * box.h[1] + Math.abs(dot(box.u[2], axis)) * box.h[2];
 function obbHit(a, b, tol = 1) { // 기운 상자끼리 분리축 판정: 면 법선 3+3, 모서리 쌍 9. 모든 축에서 tol(mm)보다 깊이 파고들어야 겹침
-  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2], T = [b.c[0] - a.c[0], b.c[1] - a.c[1], b.c[2] - a.c[2]], axes = [...a.u, ...b.u];
-  for (const p of a.u) for (const q of b.u) axes.push([p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]);
-  const reach = (o, L) => Math.abs(dot(o.u[0], L)) * o.h[0] + Math.abs(dot(o.u[1], L)) * o.h[1] + Math.abs(dot(o.u[2], L)) * o.h[2];
-  return axes.every(L => { const n = Math.hypot(L[0], L[1], L[2]); return n < 1e-9 /* 나란한 모서리 */ || Math.abs(dot(T, L)) < reach(a, L) + reach(b, L) - tol * n; });
+  const T = [b.c[0] - a.c[0], b.c[1] - a.c[1], b.c[2] - a.c[2]], axes = [...a.u, ...b.u];
+  for (const p of a.u) for (const q of b.u) axes.push(cross(p, q));
+  return axes.every(L => { const n = Math.hypot(...L); return n < 1e-9 /* 나란한 모서리 */ || Math.abs(dot(T, L)) < radiusOn(a, L) + radiusOn(b, L) - tol * n; });
 }
 export function overlap(A, B, tol = 1) { // 볼록 다각형 분리축 판정. tol(mm)보다 깊이 겹쳐야 겹침
   for (const poly of [A, B]) for (let i = 0; i < poly.length; i++) {
@@ -256,9 +262,9 @@ export function overlap(A, B, tol = 1) { // 볼록 다각형 분리축 판정. t
 }
 const tall = (a, b) => a.y0 < b.y1 - 1 && b.y0 < a.y1 - 1; // 높이 구간이 겹치는가
 const apart = (p, q) => [0, 1, 2].some(i => Math.abs(p.c[i] - q.c[i]) > p.e[i] + q.e[i] - 1); // 감싸는 상자부터 떨어져 있으면 볼 것 없다
-const ZERO = { x: 0, z: 0, rot: 0 }, blockShape = b => ({ poly: rect(ZERO, b.x, b.z, b.x + b.w, b.z + b.d), y0: 0, y1: b.h, parts: [solid(ZERO, { ...b, y: 0 }, { cx: 0, cz: 0 })] }); // 기둥을 가구 모양처럼
-// 기둥과 안쪽 벽의 바닥에 닿는 조각(벽, 창 아래)을 가구 모양처럼. 문 자리는 지나갈 수 있다
-const fixed = proj => wallBoxes(proj.room, proj.openings, proj.blocks, proj.walls).filter(b => b.kind === 'block' || (b.inner && b.kind === 'wall')).map(blockShape);
+const ZERO = { x: 0, z: 0, rot: 0 }, blockShape = b => ({ poly: rect(ZERO, b.x, b.z, b.x + b.w, b.z + b.d), y0: b.y, y1: b.y + b.h, parts: [solid(ZERO, b, { cx: 0, cz: 0 })] });
+// 기둥과 안쪽 벽을 그릴 때 쓰는 실제 상자(창유리·윗벽 포함). 개구부의 빈 공간만 지나간다.
+const fixed = (proj, openings = proj.openings) => wallBoxes(proj.room, openings, proj.blocks, proj.walls).filter(b => b.kind === 'block' || b.inner).map(blockShape);
 const hit = (a, b) => tall(a, b) && overlap(a.poly, b.poly) && a.parts.some(p => b.parts.some(q => !apart(p, q) && obbHit(p, q))); // 부품 단위라 책상 밑 의자는 통과
 // 감싸는 상자 안의 방 밖 칸 → [{ poly, apart(부품): 감싸는 상자부터 떨어졌는가 }]. '벽 밖'과 열림 막힘이 같이 쓴다(맞붙은 조각의 이음매는 방 안이라 걸려도 된다)
 const outside = room => cells(room).out.map(r => ({ poly: rect(ZERO, r.x, r.z, r.x + r.w, r.z + r.d), apart: p => p.c[0] + p.e[0] <= r.x + 1 || p.c[0] - p.e[0] >= r.x + r.w - 1 || p.c[2] + p.e[2] <= r.z + 1 || p.c[2] - p.e[2] >= r.z + r.d - 1 }));
@@ -277,17 +283,34 @@ export function conflicts(proj) {
   for (const it of proj.items) { const r = chk(it); if (r.why) items.set(it.id, r.why); r.doors.forEach(d => doors.add(d)); }
   return { items, doors };
 }
-// 가구의 문·서랍을 여는 데 드는 바닥 영역 → [{ poly, y0, y1, blocked }] (방 좌표). role이 붙은 부품만 본다(생성기 가구)
-// 막힘: 영역이 방 밖으로 나가거나, 다른 가구 부품·기둥·안쪽 벽의 바닥 그림자와 겹치면서 높이 구간도 겹칠 때. 러그는 뺀다
+// 부품 중심 좌표의 문 부채꼴·서랍 사각형을 부품 높이로 늘인 각기둥. 가구와 부품을 모두 돌린 뒤의 꼭짓점과 분리축을 구한다.
+function openingPrism(p, box) {
+  const [w, h, d] = box.h, hinge = p.role === 'doorR' ? w : -w, len = p.z - BACK - 20;
+  const profile = p.role === 'drawer' ? [[-w, d], [w, d], [w, d + len], [-w, d + len]]
+    : [[hinge, d], ...[0, 1, 2, 3, 4, 5, 6].map(i => [hinge - 2 * hinge * Math.cos(i * Math.PI / 12), d + p.w * Math.sin(i * Math.PI / 12)])];
+  const up = box.u[1], pts = [-h, h].flatMap(y => profile.map(([x, z]) => box.c.map((c, i) => c + x * box.u[0][i] + y * up[i] + z * box.u[2][i])));
+  const sides = profile.map((_, i) => pts[(i + 1) % profile.length].map((v, k) => v - pts[i][k])), edges = [up, ...sides], normals = [up, ...sides.map(e => cross(e, up))];
+  const ys = pts.map(v => v[1]), y0 = Math.min(...ys), y1 = Math.max(...ys), poly = hull(pts.map(([x, , z]) => [x, z]));
+  const hits = q => { // 각기둥과 장애물의 면 법선, 양쪽 모서리 쌍의 외적. 1mm까지 맞닿은 것은 통과
+    if (q.y0 >= y1 - 1 || q.c[1] + q.e[1] <= y0 + 1) return false;
+    const overlaps = axis => {
+      const n = Math.hypot(...axis);
+      if (n < 1e-9) return true;
+      const v = pts.map(p => dot(p, axis)), c = dot(q.c, axis), r = radiusOn(q, axis);
+      return Math.max(...v) > c - r + n && Math.min(...v) < c + r - n;
+    };
+    return q.u.every(overlaps) && normals.every(overlaps) && edges.every(e => q.u.every(u => overlaps(cross(e, u))));
+  };
+  return { poly, y0, y1, hits };
+}
+// 가구의 문·서랍을 여는 데 드는 공간 → [{ poly, y0, y1, blocked }] (방 좌표). role이 붙은 부품만 본다.
 export function openZones(proj, it) {
-  const { room } = proj, parts = partsOf(defOf(proj, it)), b = bounds(parts), at = (x, z) => spot(it, x - b.cx, z - b.cz), outs = outside(room);
+  const { room } = proj, parts = partsOf(defOf(proj, it)), b = bounds(parts), outs = outside(room);
   const others = [...proj.items.filter(o => o.id !== it.id).map(o => shape(proj, o)).filter(s => !s.low), ...fixed(proj)];
   return parts.filter(p => p.role).map(p => {
-    const f = p.z + p.d, y0 = (it.y || 0) + p.y, y1 = y0 + p.h, L = p.role === 'doorL', hx = L ? p.x : p.x + p.w, len = p.z - BACK - 20; // len: 서랍이 나오는 길이(buyList의 레일과 같은 기준)
-    const poly = p.role === 'drawer' ? [at(p.x, f), at(p.x + p.w, f), at(p.x + p.w, f + len), at(p.x, f + len)] // 서랍: 앞판 폭 × 나오는 길이
-      : [at(hx, f), ...[0, 1, 2, 3, 4, 5, 6].map(i => at(hx + (L ? 1 : -1) * p.w * Math.cos(i * Math.PI / 12), f + p.w * Math.sin(i * Math.PI / 12)))]; // 문: 경첩 모서리 중심의 부채꼴
-    const blocked = poly.some(([x, z]) => x < -1 || z < -1 || x > room.w + 1 || z > room.d + 1) || outs.some(r => overlap(poly, r.poly))
-      || others.some(s => s.parts.some(q => q.y0 < y1 - 1 && q.c[1] + q.e[1] > y0 + 1 && overlap(foot(q), poly)));
+    const { poly, y0, y1, hits } = openingPrism(p, solid(it, p, b));
+    const blocked = y0 < -1 || y1 > room.h + 1 || poly.some(([x, z]) => x < -1 || z < -1 || x > room.w + 1 || z > room.d + 1)
+      || outs.some(r => overlap(poly, r.poly)) || others.some(s => s.parts.some(hits));
     return { poly, y0, y1, blocked };
   });
 }
@@ -296,11 +319,13 @@ export function openZones(proj, it) {
 // shortcut: 50mm 칸 중심으로 보고 사람을 원이 아니라 정사각형으로 본다(±25mm, 50mm보다 가는 부품 하나만 있으면 놓칠 수 있다), 틀린 판정이 보고되면 칸을 줄이거나 원으로 부풀린다
 export function walk(proj) {
   const { room } = proj, G = 50, R = 5 /* 중심이 300mm 안인 칸 */, nx = Math.ceil(room.w / G), nz = Math.ceil(room.d / G), N = nx * nz, cs = v => Math.ceil(v / G - .5), ce = v => Math.floor(v / G - .5); // 중심이 v 이상인 첫 칸, v 이하인 끝 칸
-  const doors = proj.openings.filter(o => o.type === 'door' && segs(room).some(s => onSeg(s, o)));
+  const exterior = segs(room), doors = proj.openings.filter(o => o.type === 'door' && exterior.some(s => onSeg(s, o)));
   if (!doors.length) return { none: [], area: 0, doors: 0, starts: 0 };
   const bad = new Uint8Array(N).fill(1);
   for (const r of cells(room).inn) for (let j = Math.max(0, cs(r.z)); j <= Math.min(nz - 1, ce(r.z + r.d)); j++) for (let i = Math.max(0, cs(r.x)); i <= Math.min(nx - 1, ce(r.x + r.w)); i++) bad[j * nx + i] = 0;
-  const parts = [...proj.items.map(it => shape(proj, it)).filter(s => !s.low), ...fixed(proj)].flatMap(s => s.parts).filter(p => p.y0 < 1800);
+  const passable = o => o.type === 'door' && o.w >= 600 && o.h >= 1800;
+  // 사람의 통로에서 창(유리가 격자보다 얇다)과 작거나 낮은 문은 막힌 벽이다.
+  const parts = [...proj.items.map(it => shape(proj, it)).filter(s => !s.low), ...fixed(proj, proj.openings.filter(passable))].flatMap(s => s.parts).filter(p => p.y0 < 1800);
   for (const p of parts) { // 바닥 그림자(볼록)에 중심이 드는 칸. 감은 방향에 상관없이 모든 변의 같은 쪽이면 안
     const f = foot(p), inPoly = (x, z) => { let s = 0; for (let k = 0; k < f.length; k++) { const a = f[k], b = f[(k + 1) % f.length], t = Math.sign((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0])); if (t && s && t !== s) return false; s ||= t; } return true; };
     for (let j = Math.max(0, cs(p.c[2] - p.e[2])); j <= Math.min(nz - 1, ce(p.c[2] + p.e[2])); j++) for (let i = Math.max(0, cs(p.c[0] - p.e[0])); i <= Math.min(nx - 1, ce(p.c[0] + p.e[0])); i++) if (inPoly((i + .5) * G, (j + .5) * G)) bad[j * nx + i] = 1;
@@ -313,7 +338,7 @@ export function walk(proj) {
   };
   const near = grow(bad, true), seen = new Uint8Array(N), stack = new Int32Array(N);
   let top = 0, starts = 0;
-  for (const o of doors) { // 문 가운데에서 방 안쪽으로 300mm. 거기 설 수 없으면(문 앞을 가구가 막음) 시작점이 못 된다
+  for (const o of doors.filter(passable)) { // 문 가운데에서 방 안쪽으로 300mm. 거기 설 수 없으면(문 앞을 가구가 막음) 시작점이 못 된다
     const [x, z] = at(FRAMES[o.wall](o), o.pos + o.w / 2, 300), i = Math.floor(x / G), j = Math.floor(z / G), k = j * nx + i;
     if (i < 0 || j < 0 || i >= nx || j >= nz || near[k]) continue;
     starts++; if (!seen[k]) { seen[k] = 1; stack[top++] = k; }

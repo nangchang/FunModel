@@ -73,6 +73,42 @@ test('간섭 판정: 패널 입력으로 가구 둘을 같은 자리에 두면 H
   await expect(page.locator('#hud .chip.bad')).toContainText('겹침·막힘');
 });
 
+test('벽 거리 입력: 사각형·ㄱ자·안쪽 벽 방에서 치수선을 다시 입력해도 회전한 가구가 제자리에 남는다', async ({ page }) => {
+  await example(page);
+  await page.locator('header [data-a=view][data-v=plan]').click();
+  const walls = [{ dir: 'v', x: 2100, z: 0, len: 3600 }, { dir: 'h', x: 0, z: 1800, len: 4200 }];
+  const rect = { w: 4200, d: 3600 }, elbow = { parts: [{ x: 0, z: 1400, w: 4000, d: 2200 }, { x: 2100, z: 0, w: 1900, d: 1400 }] };
+  for (const [name, room, ws, x, z, xWall, zWall] of [
+    ['사각형', rect, [], 1000.5, 1000, 0, 0], ['ㄱ자', elbow, [], 2450.5, 800, 2100, 0],
+    ['안쪽 벽', rect, walls, 2290.5, 2100, 2150, 1850],
+  ]) {
+    const file = { name, room, walls: ws, library: [{ id: 'box', name: '상자', kind: 'box', params: { W: 400, D: 200, H: 300 } }], items: [{ def: 'box', x, z, rot: 30 }] };
+    await page.locator('#file').setInputFiles({ name: 'room.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await expect(page.locator('#pname')).toHaveText(name);
+    const canvas = page.locator('#c');
+    await canvas.click({ position: await canvas.evaluate(c => {
+      const it = app.proj.items[0], v = app.camera.position.clone().set(it.x, 300, it.z).project(app.camera);
+      return { x: (v.x + 1) * c.clientWidth / 2, y: (1 - v.y) * c.clientHeight / 2 };
+    }) });
+    const left = Math.round(x - (200 * Math.cos(Math.PI / 6) + 100 * Math.sin(Math.PI / 6)) - xWall);
+    const top = Math.round(z - (200 * Math.sin(Math.PI / 6) + 100 * Math.cos(Math.PI / 6)) - zWall);
+    for (const [key, value] of [['left', left], ['top', top]]) {
+      const input = page.locator(`[data-f="item.${key}"]`);
+      await expect(input).toHaveValue(String(value));
+      await expect(page.locator('#labels').getByText(value.toLocaleString('ko-KR'), { exact: true }).first()).toBeVisible();
+      await input.dispatchEvent('change');
+      await frame(page);
+    }
+    expect(await page.evaluate(() => [app.proj.items[0].x, app.proj.items[0].z])).toEqual([x, z]);
+    for (const [key, value] of [['left', left + 100], ['top', top + 100]]) {
+      const field = page.locator(`[data-f="item.${key}"]`); await field.fill(String(value)); await field.press('Tab');
+      await frame(page); // 다음 필드를 편집하기 전에 change가 예약한 패널 교체가 끝나야 한다.
+      await expect(field).toHaveValue(String(value));
+    }
+    expect(await page.evaluate(() => [app.proj.items[0].x, app.proj.items[0].z])).toEqual([x + 100, z + 100]);
+  }
+});
+
 test('보기 전환: 3D ↔ 평면, 화면 맞춤, 캔버스에 무언가 그려진다', async ({ page }) => {
   await example(page);
   const canvas = page.locator('#c');

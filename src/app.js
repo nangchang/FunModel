@@ -163,9 +163,8 @@ function box(b, color, edge = L.edge) {
   return m;
 }
 function geom(flat) { const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(flat, 3)); tmp.push(g); return g; }
-function dim(a, b) { // 치수선 + 길이 라벨
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-  if (len < 1) return;
+function dim(a, b, len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])) { // 벽을 넘은 거리는 음수로 표시한다
+  if (!Math.round(len)) return;
   dimPts.push(...a, ...b); labels.push({ v: new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), text: fmt(len), cls: '' });
 }
 
@@ -203,8 +202,9 @@ function buildRoom() {
     if (ui.view === 'plan') labels.push({ v: new THREE.Vector3(it.x, it.y + b.y1, it.z), text: d.name, cls: 'name' });
     if (on) { // 선택한 가구에서 네 벽까지 거리, 문·서랍을 여는 데 드는 바닥(막히면 빨강)
       for (const z of M.openZones(proj, it)) { const l = new THREE.LineLoop(geom(z.poly.flatMap(([x, v]) => [x, 4, v])), z.blocked ? L.bad : L.door); l.renderOrder = 9; world.add(l); }
-      const s = M.shape(proj, it), y = 5, r = M.reach(room, it.x, it.z, proj.walls); // 가구 중심을 지나는 가로·세로 선이 닿는 벽까지
-      dim([r.x0, y, it.z], [s.minx, y, it.z]); dim([s.maxx, y, it.z], [r.x1, y, it.z]); dim([it.x, y, r.z0], [it.x, y, s.minz]); dim([it.x, y, s.maxz], [it.x, y, r.z1]);
+      const s = M.shape(proj, it), y = 5, { left, right, top, bottom } = M.wallGaps(proj, it, s);
+      dim([s.minx - left, y, it.z], [s.minx, y, it.z], left); dim([s.maxx, y, it.z], [s.maxx + right, y, it.z], right);
+      dim([it.x, y, s.minz - top], [it.x, y, s.minz], top); dim([it.x, y, s.maxz], [it.x, y, s.maxz + bottom], bottom);
     }
   }
 }
@@ -402,10 +402,10 @@ function filterQ() {
 function roomPanel() {
   const it = selItem(), o = selOpen(), bl = selBlock(), pc = selPiece(), wl = selWall(), { room } = proj;
   if (it) {
-    const d = M.defOf(proj, it), s = M.shape(proj, it);
+    const d = M.defOf(proj, it), s = M.shape(proj, it), gap = M.wallGaps(proj, it, s);
     return `${head(d.name, size(s.b) + ' mm', bad.items.get(it.id) || (M.openZones(proj, it).some(z => z.blocked) && '열림 막힘'))}
       <div class="row">${[[90, '↺ 90°'], [15, '↺ 15°'], [-15, '↻ 15°'], [-90, '↻ 90°']].map(([v, t]) => btn(t, 'rot', `data-v="${v}"`)).join('')}</div>
-      <div class="grid">${fld('왼쪽 벽에서', 'item.left', Math.round(s.minx), 'mm', '')}${fld('위쪽 벽에서', 'item.top', Math.round(s.minz), 'mm', '')}${fld('회전', 'item.rot', it.rot, '°', -360)}${fld('바닥에서', 'item.y', it.y)}</div>
+      <div class="grid">${fld('왼쪽 벽에서', 'item.left', Math.round(gap.left), 'mm', '')}${fld('위쪽 벽에서', 'item.top', Math.round(gap.top), 'mm', '')}${fld('회전', 'item.rot', it.rot, '°', -360)}${fld('바닥에서', 'item.y', it.y)}</div>
       <div class="row">${btn('아래 가구 위에 올리기', 'onTop')}${btn('복제', 'dup')}${btn('설계 수정', 'mode', `data-v="design" data-id="${esc(d.id)}"`)}${btn('삭제', 'del', '', 'danger')}</div>`;
   }
   if (o) {
@@ -507,7 +507,7 @@ const SET = { // data-f="범위.키" 입력이 바뀌면 호출 (v: 숫자로 �
   wall: (k, v) => { selWall()[k] = v; },
   piece: (k, v) => { selPiece()[k] = v; },
   bg: (k, v) => { proj.bg[k] = v; },
-  item: (k, v) => { const it = selItem(), s = M.shape(proj, it); if (k === 'rot' || k === 'y') it[k] = v; else if (k === 'left') it.x += v - s.minx; else it.z += v - s.minz; },
+  item: (k, v) => { const it = selItem(); if (k === 'rot' || k === 'y') it[k] = v; else it[k === 'left' ? 'x' : 'z'] += v - Math.round(M.wallGaps(proj, it)[k]); },
   def: (k, v, raw) => { curDef().name = raw; },
   param: (k, v) => { const d = curDef(); d.params = { ...d.params, [k]: v }; },
   part: (k, v, raw) => { selPart()[k] = k === 'name' ? raw : v; },

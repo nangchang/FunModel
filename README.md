@@ -8,7 +8,8 @@
 ```bash
 npm start    # http://localhost:5173 (file:// 로는 모듈이 안 열린다)
 npm test     # 모델 단위 테스트 (node --test)
-npm run test:e2e  # 화면 스모크 테스트 (Playwright. 처음에는 npm i && npx playwright install chromium)
+npm ci && npx playwright install chromium firefox webkit  # 처음 한 번
+npm run test:e2e  # Chromium 전체 화면 테스트와 Firefox·WebKit 저장·공유·백업 호환성 테스트
 ```
 
 | 파일 | 내용 |

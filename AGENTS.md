@@ -8,13 +8,13 @@ This file provides guidance to coding agents when working with code in this repo
 npm start                                              # python3 serve.py → http://localhost:5173
 npm test                                               # node --test (tests/*.test.mjs)
 node --test --test-name-pattern="adopt" tests/model.test.mjs   # 이름으로 테스트 하나만
-npm run test:e2e                                       # 화면 스모크 테스트(Playwright, tests/e2e/smoke.spec.mjs)
+npm run test:e2e                                       # Chromium 전체 화면 검증 + Firefox·WebKit 저장·공유·백업 호환성 검증
 ```
 
 - 빌드·번들러·린터가 없고 런타임 의존성이 없다(개발용으로 Playwright 하나). 정적 ES 모듈을 `index.html`의 importmap(`three` → `vendor/three.module.min.js`)으로 바로 연다. `file://`로는 모듈이 안 열리므로 서버가 필요하다.
 - `serve.py`가 `Cache-Control: no-cache`를 붙인다. 이게 없으면 브라우저(특히 iOS Safari)가 예전 JS를 쓴다. 미리보기 설정은 `.claude/launch.json`의 `funmodel`(포트 5173).
 - 푸시·PR마다 GitHub Actions(`.github/workflows/test.yml`)가 `npm test`를 돈다.
-- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄워 Chromium으로 화면 흐름(첫 화면·배치·내보내기·공유 링크 등)을 훑는다. 처음에는 `npm i && npx playwright install chromium`. 스모크 테스트라 세부 동작·모양은 여전히 브라우저로 직접 확인해야 한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
+- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄운다. Chromium은 `smoke.spec.mjs` 전체를, Firefox·WebKit은 저장 회귀 사례와 `compat.spec.mjs`의 공유 링크 복사 및 서로의 백업 복원을 검사한다. 처음에는 `npm ci && npx playwright install chromium firefox webkit`. Chromium만 실행하려면 `npm run test:e2e -- --project=chromium`을 쓴다. Linux CI에서 Firefox·WebKit은 Xvfb로 구동한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
 
 ## 구조
 
@@ -42,7 +42,8 @@ npm run test:e2e                                       # 화면 스모크 테스
 - 밑그림 `proj.bg = { src, ar, x, z, w, op }`(없으면 키가 없다): 줄인 그림의 data URL(png·jpeg·webp, `BGMAX` 이하), 세로/가로 비, 그림 왼쪽 위의 방 좌표, 그림 가로의 실제 mm, 불투명도. 소수를 유지한다(`real`). 축척·위치는 `bgScale`·`bgMove`. 공유 링크(`encodeShare`)에서는 뺀다.
 - 저장: localStorage `funmodel-v2`. 저장본 형식 `VER` = 4(3: blocks·bg, 4: room.parts와 개구부 at·절대 pos, 안쪽 벽 walls. 예전 앱이 새 필드를 지운 채 덮어쓰지 않게 올렸다. 없는 필드는 기본값이라 v 없음·2·3도 그대로 읽는다). 형식은 `dumpStore`(쓰기)·`readStore`(읽기, v1도 같은 경로)이고 이것이 곧 전체 백업 파일이다. 예전 `funmodel-v1`(방마다 목록)은 처음 열 때 읽어 합치고 원본은 그대로 둔다. 둘 다 없으면(`fresh`) 예시 방 위에 첫 화면 `<dialog id="start">`(방 치수로 시작 / 예시 둘러보기)를 띄우고, 닫힐 때까지 `flush`가 저장하지 않는다(`locked`와 따로).
 - 버전: 저장본의 `v`가 `VER`보다 크면(더 새 앱이 씀) 예시로 시작하고 `flush`가 저장하지 않는다(`locked`). 불러온 파일이면 거절한다. 저장본을 못 읽으면 예시로 덮어쓰기 전에 원문을 `funmodel-v2-bad`에 옮긴다.
-- 탭 간 저장은 편집한 탭만 한다. 주 저장본의 `rev`는 탭별 저장 순번이고, 종료 직전과 저장 충돌의 보류본은 IndexedDB `funmodel-v2-edits`에 둔다. 같은 readwrite 트랜잭션에서 기준본과 비교해 주 저장본에 반영한다. IndexedDB가 제한되면 localStorage의 탭·순번별 키에 보관한다. 충돌 사본은 내보내기에서 전체 백업으로 내려받아 새로 고침 뒤 합칠 수 있다. 방·가구 단독 JSON에도 `v`를 쓰고, 무버전 파일도 읽는다.
+- 탭 간 저장은 편집한 탭만 한다. 주 저장본의 `rev`는 탭별 저장 순번이다. 편집이 끝나면 즉시 버전과 데이터를 IndexedDB `funmodel-v2-edits`에 기록하기 시작한다(WebKit은 pagehide에서 시작한 기록을 취소할 수 있다). 400ms 동안 변경을 모은 뒤 같은 readwrite 트랜잭션에서 기준본과 대조해 주 저장본에 반영한다. 다시 열 때도 보류본을 확인한다. IndexedDB가 제한되면 localStorage의 탭·순번별 키에 보관한다. 충돌 사본은 내보내기에서 전체 백업으로 내려받아 새로 고침 뒤 합칠 수 있다. 방·가구 단독 JSON에도 `v`를 쓰고, 무버전 파일도 읽는다.
+- 편집을 기록하는 도중 페이지를 떠나면 같은 순번의 보류본을 localStorage에도 쓴다. 큰 방은 미리 IndexedDB에 기준 원문을 보관한다. localStorage에 전체 사본이 들어가지 않으면 이 원문에서 바뀐 값만 남겨 다음에 열 때 복원한다. 열려 있는 탭이나 미복원 보류본이 참조하는 원문은 보존한다.
 - 전체 백업 불러오기는 `mergeStore`: 지우지 않고 더한다. 가구는 `adopt`, 방은 내용이 같으면 건너뛰고 id만 겹치면 새 id. 원판 설정은 그대로 두고, 되돌리기 기록은 비운다.
 - 공유 링크: `#room=` 뒤에 base64url(deflate-raw(JSON `{ v, ...방 }`)). 방의 library에는 놓인 가구의 정의만 싣는다. `encodeShare(proj)`·`decodeShare(str)`(비동기, 더 새 버전이면 `{ newer: true }`, 못 읽으면 null, 풀린 크기 2MB에서 끊음)가 model.js에 있다.
 - 원판 설정 `store.cut = { L, W, kerf }`(판재 배치용, `cutOpts`가 범위를 맞춘다)은 공구 설정이라 저장본 최상위에 있다. 방 백업(.json)에는 들어가지 않고 되돌리기 대상도 아니다.
@@ -55,7 +56,7 @@ npm run test:e2e                                       # 화면 스모크 테스
 통로 보기는 `walk(proj)`(`{ none, area, doors, starts }`): 둘레 벽의 문 가운데에서 300mm 들어간 칸부터 사람 폭 600mm로 걸어서 닿지 않는 바닥. 50mm 격자에서 방 밖·격자 밖, 기둥·안쪽 벽(`fixed`, 문 자리는 뚫림), 머리 높이 1800mm 아래에 걸친 가구 부품의 바닥 그림자(러그 제외)를 막힌 칸으로 보고, 사람은 정사각형(중심에서 5칸)으로 부풀려 번진다(flood fill). 너비 600mm 이상, 높이 1800mm 이상인 문만 통로로 쓰며, 창과 작은 문은 막힌 벽으로 처리한다. 안쪽 벽의 문은 시작점이 아니라 지나가는 자리이고, 둘레 벽에 문이 없으면 칠하지 않는다. 화면은 #hud의 [통로 보기](`ui.walk`, 저장 안 함)를 켰을 때만 계산하고(방 객체가 바뀔 때만, 끄는 동안은 안 함) `conflicts`·경고 개수에는 넣지 않는다(열림 공간과 같은 이유).
 
 ### 화면 흐름 (app.js)
-- 모든 변경은 `commit(fn)`: 되돌리기용으로 `proj`를 JSON 스냅숏 → `fn`이 `proj`를 직접 고침 → `refresh()` = `sanitize` → 장면 `rebuild()` → `renderPanel()` → 400ms 뒤 저장. 되돌리기 기록은 방 단위이고 방을 바꾸면 비워진다.
+- 모든 변경은 `commit(fn)`: 되돌리기용으로 `proj`를 JSON 스냅숏 → `fn`이 `proj`를 직접 고침 → `refresh()` = `sanitize` → 장면 `rebuild()` → `renderPanel()` → `save()`로 보류본 기록과 주 저장본 반영을 예약한다. 되돌리기 기록은 방 단위이고 방을 바꾸면 비워진다.
 - 오류 안내는 `index.html` 머리의 인라인 일반 스크립트다(app.js가 못 열려도 떠야 해서 모듈보다 먼저, 예전 문법으로). 확장·다른 출처 오류는 거른다. app.js는 `window.fmBar(msg, head, keep)`로 같은 막대를 쓴다.
 - 이벤트 연결은 속성으로 한다. `data-a="이름"` 클릭 → `ACT[이름](dataset)`. 입력 `data-f="범위.키"` 변경 → `apply` → `SET[범위](k, v, raw)`. `ui.` 범위는 화면 상태만 바꾸고 commit하지 않는다.
 - 패널은 매번 HTML 문자열을 `innerHTML`로 새로 그린다. 사용자 문자열은 반드시 `esc()`를 거친다.

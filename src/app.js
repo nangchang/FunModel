@@ -13,7 +13,8 @@ const size = b => `${fmt(b.W)} × ${fmt(b.D)} × ${fmt(b.H)}`;
 /* ---------- 상태 ---------- */
 const KEY = 'funmodel-v2'; // v2: 가구 목록(library)이 방 밖에 하나. v1(방마다 목록)은 읽어서 합치고 원본은 그대로 둔다
 const pendingPrefix = KEY + '-pending-', writer = M.uid() + M.uid();
-let db = null, base = null, needsSave = false, seq = 0, copies = [];
+const anchorPrefix = '!base-', localAnchor = anchorPrefix + 'local-', pinPrefix = KEY + '-pin-', largeSize = 512 * 1024;
+let db = null, base = null, needsSave = false, seq = 0, copies = [], anchorRaw = null, anchorKey = anchorPrefix + writer, makingAnchor = null;
 function revision(raw) { try { return JSON.parse(raw)?.rev || raw; } catch { return raw; } } // rev가 없는 예전 저장본은 원문끼리 비교
 try {
   db = await new Promise((resolve, reject) => {
@@ -22,39 +23,120 @@ try {
     open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error);
   });
 } catch { /* IndexedDB를 막은 브라우저는 localStorage에 보류 사본을 둔다 */ }
-function editTransaction(fn) { // put과 commit은 호출한 자리에서 큐에 넣는다. pagehide 뒤에는 콜백을 기다릴 수 없다
+function editTransaction(fn) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('copies', 'readwrite');
     tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
     fn(tx.objectStore('copies'), tx);
   });
 }
+// 큰 저장본은 종료 때 두 번째 전체 사본이 들어가지 않을 수 있다. 다른 탭이 방이나 밑그림을 바꿔도 참조할 수 있는 원문을 먼저 확정한다.
+async function keepAnchor(raw) {
+  const put = () => editTransaction(table => table.put({ writer: anchorKey, raw }));
+  if (!navigator.locks) {
+    await editTransaction(table => {
+      const r = table.openCursor(IDBKeyRange.bound(localAnchor, localAnchor + '\uffff'));
+      r.onsuccess = () => {
+        const c = r.result;
+        if (c && c.value.raw !== raw) return c.continue();
+        anchorKey = c ? c.key : localAnchor + writer;
+        localStorage.setItem(pinPrefix + writer, anchorKey);
+        if (!c) table.put({ writer: anchorKey, raw });
+      };
+    });
+    anchorRaw = raw; return;
+  }
+  await new Promise((resolve, reject) => {
+    navigator.locks.request(KEY + anchorKey, async () => {
+      await put(); anchorRaw = raw; resolve();
+      await new Promise(() => {}); // 문서를 닫으면 브라우저가 해제한다. 살아 있는 탭의 원문은 정리하지 않는다.
+    }).catch(reject);
+  });
+}
+function prepareAnchor(raw) {
+  if (!db || anchorRaw || raw?.length < largeSize || !raw) return;
+  return makingAnchor ||= keepAnchor(raw).catch(() => { /* 전체 사본으로 저장한다 */ }).finally(() => { makingAnchor = null; });
+}
+function localEdits() {
+  return Object.keys(localStorage).filter(k => k.startsWith(pendingPrefix)).map(k => [k, JSON.parse(localStorage.getItem(k))]);
+}
+async function pruneAnchors(keys) {
+  if (!keys.length) return;
+  // 기준 키를 읽은 뒤에 잠금을 조회한다. 이후 새로 열린 탭은 정리 후보에 들어 있지 않다.
+  const held = navigator.locks?.query && (await navigator.locks.query()).held;
+  await editTransaction(table => {
+    table.count().onsuccess = () => {
+      const refs = new Set(localEdits().map(([, r]) => r.ref));
+      for (const pin of Object.keys(localStorage).filter(k => k.startsWith(pinPrefix))) refs.add(localStorage.getItem(pin));
+      for (const k of keys) if (!refs.has(k) && (k.startsWith(localAnchor) || (held && !held.some(l => l.name === KEY + k)))) table.delete(k);
+    };
+  });
+}
+// JSON에서 바뀐 경로와 값만 남긴다. 값이 없으면 키 삭제, 배열이 짧아지면 length도 기록한다.
+function jsonChanges(a, b, path = [], out = []) {
+  if (a === b) return out;
+  if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
+    for (const k of Object.keys(b)) jsonChanges(a[k], b[k], [...path, k], out);
+    if (Array.isArray(b)) { if (b.length < a.length) out.push([[...path, 'length'], b.length]); }
+    else for (const k of Object.keys(a)) if (!Object.hasOwn(b, k)) out.push([[...path, k]]);
+  } else out.push([path, b]);
+  return out;
+}
+function restoreEdit(row, source) {
+  const data = JSON.parse(source);
+  for (const [path, ...value] of row.changes) {
+    const key = path.at(-1);
+    if (!path.length || path.includes('__proto__')) throw new Error('잘못된 변경 경로');
+    let obj = data;
+    for (const k of path.slice(0, -1)) { if (!Object.hasOwn(obj, k)) throw new Error('없는 변경 경로'); obj = obj[k]; }
+    if (value.length) obj[key] = value[0]; else delete obj[key];
+  }
+  return { ...row, base: Object.hasOwn(row, 'base') ? row.base : revision(source), raw: JSON.stringify(data) };
+}
 // 기준본과 같은 편집만 주 저장본에 반영한다. 서로 다른 탭의 확인·쓰기는 동일한 readwrite 트랜잭션에서 직렬화된다.
-function reconcile() {
-  const apply = (rows, table, exclusive) => {
-    const local = Object.keys(localStorage).filter(k => k.startsWith(pendingPrefix)).map(k => [k, JSON.parse(localStorage.getItem(k))]);
+function reconcile(oldAnchors, cached) {
+  const apply = (rows, table, exclusive, local) => {
+    const anchors = new Map(rows.filter(r => r.writer.startsWith(anchorPrefix)).map(r => [r.writer, r.raw]));
+    rows = rows.filter(r => !r.writer.startsWith(anchorPrefix));
     const latest = new Map();
     for (const row of [...rows, ...local.map(([, row]) => row)]) {
-      if (!latest.has(row.writer) || row.seq > latest.get(row.writer).seq) latest.set(row.writer, row);
+      if (!latest.has(row.writer) || row.seq > latest.get(row.writer).seq) {
+        try { latest.set(row.writer, row.ref ? restoreEdit(row, anchors.get(row.ref)) : row); } catch { /* 원문을 읽을 수 없으면 보류 기록을 그대로 둔다 */ }
+      }
     }
     copies = [];
     for (const row of latest.values()) {
       const current = localStorage.getItem(KEY), rev = revision(current), prefix = row.writer + '-', own = typeof rev === 'string' && rev.startsWith(prefix);
       // 실패 후 늦게 도착한 보류본이 같은 탭의 최근 편집을 덮지 않게 한다.
       let applied = own && +rev.slice(prefix.length) >= row.seq;
+      if (!applied && row.data) row.raw = row.writer === writer && row.seq === cached?.seq ? cached.raw : M.dumpStore(row.data); // 예전 보류본은 raw
       if (!applied && (rev === row.base || own)) try { localStorage.setItem(KEY, row.raw); applied = true; } catch { /* 남은 사본에서 복구 */ }
       if (!applied) copies.push(row);
       if (applied && row.writer === writer) base = revision(localStorage.getItem(KEY));
       const old = rows.find(r => r.writer === row.writer);
       if (old && (applied || old.seq < row.seq)) table.delete(row.writer);
-      for (const [k, r] of local) if (r.writer === row.writer && (r.seq < row.seq || (applied && exclusive))) localStorage.removeItem(k);
+      for (const [k, r] of local) if (r.writer === row.writer && (r.seq < row.seq || (r.seq === row.seq && applied && exclusive))) localStorage.removeItem(k);
       // 직렬화 수단이 모두 없는 환경은 비교·쓰기가 겹칠 수 있어 마지막 사본도 보관한다.
     }
   };
-  const drain = () => db ? editTransaction(table => { const r = table.getAll(); r.onsuccess = () => apply(r.result, table, true); }) : apply([], null, !!navigator.locks);
+  const drain = () => db ? editTransaction(table => {
+    const range = IDBKeyRange.bound(anchorPrefix, anchorPrefix + '\uffff');
+    if (oldAnchors) { const keys = table.getAllKeys(range); keys.onsuccess = () => oldAnchors.push(...keys.result); }
+    const r = table.getAll(IDBKeyRange.lowerBound('0'));
+    r.onsuccess = () => {
+      const local = localEdits(), refs = [...new Set(local.map(([, row]) => row.ref).filter(Boolean))], rows = r.result;
+      if (!refs.length) return apply(rows, table, true, local);
+      refs.forEach((ref, i) => { const src = table.get(ref); src.onsuccess = () => {
+        if (src.result) rows.push(src.result);
+        if (i === refs.length - 1) apply(rows, table, true, local);
+      }; });
+    };
+  }) : apply([], null, !!navigator.locks, localEdits());
   return navigator.locks ? navigator.locks.request(KEY, drain) : Promise.resolve().then(drain);
 }
-if (!location.hash.startsWith('#room=')) try { await reconcile(); } catch { /* 저장소를 못 쓰더라도 앱은 연다 */ }
+if (!location.hash.startsWith('#room=')) try {
+  const oldAnchors = []; await reconcile(oldAnchors); if (oldAnchors.length) await pruneAnchors(oldAnchors);
+} catch { /* 저장소를 못 쓰더라도 앱은 연다 */ }
 let locked = false; // 더 새 앱이 쓴 저장본: 예시로 시작하되 덮어쓰지 않게 저장을 막는다
 let fresh = false; // 저장본이 전혀 없음: 첫 화면(#start)에서 고르기 전까지 저장하지 않는다
 function load() {
@@ -63,13 +145,16 @@ function load() {
     base = revision(current);
     fresh = raw === null;
     const r = M.readStore(JSON.parse(raw));
-    if (r?.newer) locked = true; else if (r) return r;
+    if (r?.newer) locked = true; else if (r) { if (db && current?.length >= largeSize) largeSource = current; return r; }
   } catch { /* 저장본이 없거나 깨졌으면 예시로 시작 */ }
   if (!locked) try { const raw = localStorage.getItem(KEY); if (raw) localStorage.setItem(KEY + '-bad', raw); } catch { /* 못 옮겨도 시작은 한다 */ } // 예시로 덮어쓰기 전에 원문을 남긴다
   const p = M.newProject('침실 예시', true);
   return { library: p.library, projects: [p], cut: M.cutOpts() };
 }
+let largeSource = null;
 const store = load();
+if (largeSource && !location.hash.startsWith('#room=')) await prepareAnchor(largeSource);
+largeSource = null;
 if (locked) window.fmBar?.('지금은 저장되지 않습니다', '이 저장본은 더 새 버전에서 만들었습니다. 새로 고침하세요(예전 화면이 캐시에 남았을 수 있습니다).', true); // index.html의 오류 안내 막대
 // 공유 링크(#room=)로 열면 받은 방을 읽기 전용으로 보여 준다(viewing). store에는 넣지 않고 저장도 하지 않는다.
 // 최상위 await: 풀기가 끝난 뒤에 화면을 처음 만드니 내 방이 먼저 그려지거나 그 사이 편집이 끼어들 일이 없다
@@ -100,26 +185,55 @@ function refresh() { // 모든 변경 뒤: 값 범위를 다시 맞추고(saniti
   rebuild(); renderPanel(); save();
 }
 
-let saveT = 0, toastT = 0;
-function save() { needsSave = true; clearTimeout(saveT); saveT = setTimeout(flush, 400); }
+let saveT = 0, toastT = 0, unconfirmed = null;
+function save() {
+  needsSave = true;
+  // WebKit은 pagehide에서 시작한 IndexedDB 쓰기를 취소할 수 있다. 편집을 마치는 즉시 보류하고 탭 간 조정만 모아서 한다.
+  const staged = db && stageEdit();
+  clearTimeout(saveT); saveT = setTimeout(() => flush(staged), 400);
+}
 const pendingEdit = () => needsSave && !locked && !fresh && !viewing;
 function saveFailed() { toast('자동 저장하지 못했습니다. 내보내기에서 전체 백업을 저장하세요'); }
-function stageEdit() {
-  if (!pendingEdit()) return;
-  const row = { writer, base, seq: ++seq, raw: M.dumpStore({ ...store, rev: writer + '-' + seq }) };
-  const fallback = () => { try { localStorage.setItem(pendingPrefix + writer + '-' + row.seq, JSON.stringify(row)); } catch { needsSave = true; saveFailed(); } };
+function stageEdit(closing = false) {
+  if (!pendingEdit()) { if (closing) unconfirmed?.(); return; }
+  const row = { writer, base, seq: ++seq }, data = { ...store, v: M.VER, projects: store.projects.map(({ library, ...p }) => p), rev: writer + '-' + seq };
+  const fallback = () => {
+    if (row.seq !== seq) return true;
+    const key = pendingPrefix + writer + '-' + row.seq, raw = M.dumpStore(data);
+    try { localStorage.setItem(key, JSON.stringify({ ...row, raw })); return true; }
+    catch {
+      if (!anchorRaw) return false;
+      try {
+        const changes = jsonChanges(JSON.parse(anchorRaw), JSON.parse(raw));
+        localStorage.setItem(key, JSON.stringify({ ...row, base: row.base === revision(anchorRaw) ? undefined : row.base, ref: anchorKey, changes }));
+        return true;
+      } catch { return false; }
+    }
+  };
+  const failed = () => { needsSave = true; saveFailed(); };
   needsSave = false;
-  if (!db) return fallback();
-  return editTransaction((table, tx) => { table.put(row); tx.commit?.(); }).catch(fallback);
+  if (!db) { if (!fallback()) failed(); return; }
+  if (closing && fallback()) return; // 끌기를 끝내기 전 떠난 편집도 동기 사본으로 보관한다.
+  // put을 큐에 넣은 뒤에도 완료 이벤트 전에는 문서를 떠나며 취소될 수 있다. 동일 순번의 동기 사본을 남길 수 있게 한다.
+  unconfirmed = fallback;
+  return editTransaction((table, tx) => { table.put({ ...row, data }); tx.commit?.(); }).then(() => ({ seq: row.seq, data })).catch(() => { if (!fallback()) failed(); })
+    .finally(() => { if (unconfirmed === fallback) unconfirmed = null; });
 }
-async function flush() {
-  if (!pendingEdit()) return;
+async function flush(staged) {
+  if (!staged && !pendingEdit()) return;
   try {
-    await stageEdit(); await reconcile();
+    const row = await (staged || stageEdit());
+    // 작은 방으로 시작해 밑그림·백업을 넣은 탭도 첫 큰 저장본을 반영하기 전에 기준을 확정한다.
+    const cached = row && row.seq === seq && !needsSave && !anchorRaw && { seq: row.seq, raw: M.dumpStore(row.data) };
+    const ready = cached && prepareAnchor(cached.raw); if (ready) await ready;
+    await reconcile(undefined, cached);
     if (copies.some(c => c.writer === writer)) toast('이 탭의 편집본을 따로 보관했습니다. 내보내기에서 사본을 저장하세요');
   } catch { saveFailed(); }
 }
-addEventListener('pagehide', stageEdit);
+addEventListener('pagehide', e => {
+  stageEdit(true);
+  if (!e.persisted && anchorRaw && !navigator.locks) try { localStorage.removeItem(pinPrefix + writer); } catch { /* 기준은 보존한다 */ }
+});
 function toast(msg, undo) { // undo: 주면 [되돌리기] 버튼을 달고 8초 보여 준다. 사라지면 잊는다
   const el = $('#toast'), b = undo && document.createElement('button');
   el.textContent = msg;

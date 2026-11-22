@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "dedcf4dd-f6ee-4fa0-9df9-cd4060d035ed",
+  "name": "FunModel",
+  "prefix": "FUN",
+  "refs": [
+    "AGENTS.md",
+    "ROADMAP.md"
+  ],
+  "decisions": [
+    {
+      "id": "48f1cd15-7d57-549c-8d7c-3793f8de5cbe",
+      "text": "가구 검색은 Enter 또는 포커스 이동 시 필터링한다.",
+      "tag": "catalog",
+      "source": {
+        "document": {
+          "path": "DESIGN.md",
+          "section": "B2. 가구 목록 검색 (S) — 목록이 수십 개를 넘으면",
+          "line": 218,
+          "hash": "acd2d475428fffcc7997534d28412301a1c0521d1d7b16e022fc3b34b286662a",
+          "commit": "e019f23b3ef871fa96477178fdf16e564983addb"
+        }
+      },
+      "replaces": null,
+      "at": "2026-11-22T14:59:01.538Z"
+    },
+    {
+      "id": "03290d96-387c-5071-b6f7-50a83e6003c1",
+      "text": "가구 검색은 입력할 때마다 카드를 필터링하고 포커스와 한글 조합을 유지한다.",
+      "tag": "catalog",
+      "source": {
+        "document": {
+          "path": "ROADMAP.md",
+          "section": "2단계 — 첫 5분 (2~3주)",
+          "line": 94,
+          "hash": "be45dfd7cafbd62cac772361655cf96b603b5cec88d72ee994c7cc2e29adcb8d",
+          "commit": "e019f23b3ef871fa96477178fdf16e564983addb"
+        }
+      },
+      "replaces": "48f1cd15-7d57-549c-8d7c-3793f8de5cbe",
+      "at": "2026-11-22T14:59:02.094Z"
+    }
+  ],
+  "operations": [
+    {
+      "id": "79106de8-b234-5a9c-a378-8ee0fe2a5814",
+      "hash": "a7d33c1d0f6df74e403e3ca3f9b9ac3cf9cc3bae365fdc7f04f4cb1f24a64200"
+    },
+    {
+      "id": "02747e7b-9a34-5359-a257-6cba087cda6b",
+      "hash": "6b5bed4f0790af3fe80bf1c6e754167aede570b7fb56edbd93ac2b1347e84de6"
+    },
+    {
+      "id": "48f1cd15-7d57-549c-8d7c-3793f8de5cbe",
+      "hash": "f25b334b1f711d86135d2c6e96d72c8b5ce783bba034ff7f7f424d1708b8332d"
+    },
+    {
+      "id": "03290d96-387c-5071-b6f7-50a83e6003c1",
+      "hash": "5d7b39ec7658d8fcc80248f12c87c90ecb7dbe59b04edfec58b1ac8c91502d9c"
+    }
+  ]
+}

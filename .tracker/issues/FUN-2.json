@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "6470257f-fc60-4e4e-846f-ce63a74ae51d",
+  "number": 2,
+  "events": [
+    {
+      "opId": "bce48752-01e0-5c9a-90b5-9c22149804fa",
+      "requestHash": "0e5db8753c7093780969aa50104f0413687f88e7a1353d62e2f67753760da8f5",
+      "at": "2026-11-22T14:59:01.375Z",
+      "actor": "developer",
+      "type": "created",
+      "data": {
+        "title": "첫 사용자 3명의 가구 배치 관찰",
+        "tags": [
+          "onboarding"
+        ],
+        "excerpts": [
+          {
+            "path": "ROADMAP.md",
+            "section": "수정 순서와 검증 결과",
+            "line": 33,
+            "hash": "dc396a8699115c4a1d4252240450c5c0a7ba86fef7d1cd6a56141c8d468a5f40",
+            "commit": "e019f23b3ef871fa96477178fdf16e564983addb",
+            "text": "**다음 개발 판단.** iOS 조작은 시뮬레이터로 확인했다. 실제 참여가 가능해지면 처음 쓰는 3명이 각자 자기 방을 만들고 10분 안에 가구 5개를 놓는지 관찰한다. 도움을 요청한 단계와 끝내지 못한 행동을 기록해 첫 화면, 가구 찾기, 터치 이동 중 어디를 먼저 개선할지 정한다."
+          }
+        ],
+        "criteria": [
+          {
+            "id": "verify",
+            "text": "도움을 요청한 단계와 끝내지 못한 행동을 기록한다."
+          }
+        ],
+        "next": {
+          "kind": "wait",
+          "text": "처음 쓰는 참여자 3명이 모이면 각자 10분 동안 가구 5개를 배치하는 과제를 관찰한다.",
+          "environment": "참여자 3명"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "id": "947ab114-f2de-4426-99e0-f50c02274e5b",
+  "number": 1,
+  "events": [
+    {
+      "opId": "3f39a28b-17ed-55fc-9cdd-3a5d7539be3d",
+      "requestHash": "25f00b6f9b8319fa24e03094b65f484753f2f494b6e06ea9ddbf36c0e22a1ed5",
+      "at": "2026-11-22T14:59:01.275Z",
+      "actor": "developer",
+      "type": "created",
+      "data": {
+        "title": "가구 검색이 입력 즉시 필터링되는지 확인",
+        "tags": [
+          "catalog"
+        ],
+        "excerpts": [
+          {
+            "path": "ROADMAP.md",
+            "section": "2단계 — 첫 5분 (2~3주)",
+            "line": 94,
+            "hash": "be45dfd7cafbd62cac772361655cf96b603b5cec88d72ee994c7cc2e29adcb8d",
+            "commit": "e019f23b3ef871fa96477178fdf16e564983addb",
+            "text": "- 검색은 DESIGN.md B2(`change` 때 거르기)와 달리 글자마다 거른다. 패널을 다시 그리지 않고 숨기기만 해서 포커스·한글 조합 문제를 피했다."
+          }
+        ],
+        "criteria": [
+          {
+            "id": "verify",
+            "text": "글자를 입력할 때 카드가 걸러지고 입력 포커스가 유지된다."
+          }
+        ],
+        "next": {
+          "kind": "agent",
+          "text": "기존 Chromium의 검색·분류 시험으로 글자 입력과 포커스 유지를 확인한다.",
+          "environment": "Chromium"
+        }
+      }
+    },
+    {
+      "opId": "b2841da0-a41a-4573-a7d4-feb4c2f2967e",
+      "requestHash": "488a4b1f637d8e29932c9e59d157bd839eee1cda32b9cbf9dd1df05bc4eb5484",
+      "at": "2026-11-22T15:00:00.720Z",
+      "actor": "agent",
+      "type": "started",
+      "data": {
+        "attempt": "b2841da0-a41a-4573-a7d4-feb4c2f2967e",
+        "previous": null,
+        "agent": "문단 이관 후 새 CLI 세션",
+        "code": {
+          "version": 1,
+          "projectId": "dedcf4dd-f6ee-4fa0-9df9-cd4060d035ed",
+          "treeId": "d886f654f8505ed7d3eedda1220b0e07c1334c2121705012bc17f77fb97696a8",
+          "branch": "main",
+          "head": "e019f23b3ef871fa96477178fdf16e564983addb",
+          "at": "2026-11-22T15:00:00.764Z",
+          "fingerprint": "7de0786e015871bbc528e9ed79e352b3edebb33f74215ef1961f7c7762a6684e",
+          "dirty": false
+        }
+      }
+    },
+    {
+      "opId": "2369e6a7-2991-46b0-8b5a-10a7213ae4bf",
+      "requestHash": "a819a079aebd17a43e50f6e5d9b6e0a3cc06f2de221a5c8871699f22a74a098a",
+      "at": "2026-11-22T15:00:03.932Z",
+      "actor": "agent",
+      "type": "checkpoint",
+      "data": {
+        "attempt": "b2841da0-a41a-4573-a7d4-feb4c2f2967e",
+        "attempted": "기존 Chromium의 검색·분류 시험으로 글자 입력과 포커스 유지를 확인한다.",
+        "observed": "기존 Chromium 검색·분류 시험 1개 통과. 입력 즉시 카드가 걸러지고 입력 포커스가 유지됐다.",
+        "checks": [
+          {
+            "criterionId": "verify",
+            "environment": "Chromium",
+            "method": "Chromium smoke.spec.mjs 검색·분류",
+            "evidence": "기존 Chromium 검색·분류 시험 1개 통과. 입력 즉시 카드가 걸러지고 입력 포커스가 유지됐다.",
+            "result": "passed",
+            "before": {
+              "version": 1,
+              "projectId": "dedcf4dd-f6ee-4fa0-9df9-cd4060d035ed",
+              "treeId": "d886f654f8505ed7d3eedda1220b0e07c1334c2121705012bc17f77fb97696a8",
+              "branch": "main",
+              "head": "e019f23b3ef871fa96477178fdf16e564983addb",
+              "at": "2026-11-22T15:00:01.188Z",
+              "fingerprint": "7de0786e015871bbc528e9ed79e352b3edebb33f74215ef1961f7c7762a6684e",
+              "dirty": false
+            },
+            "fingerprint": "7de0786e015871bbc528e9ed79e352b3edebb33f74215ef1961f7c7762a6684e",
+            "criterionHash": "de653cfab5ba565ef63fdaf9e26b68b94a6480735816ea72f5f70558cd6385a8"
+          }
+        ],
+        "code": {
+          "version": 1,
+          "projectId": "dedcf4dd-f6ee-4fa0-9df9-cd4060d035ed",
+          "treeId": "d886f654f8505ed7d3eedda1220b0e07c1334c2121705012bc17f77fb97696a8",
+          "branch": "main",
+          "head": "e019f23b3ef871fa96477178fdf16e564983addb",
+          "at": "2026-11-22T15:00:03.958Z",
+          "fingerprint": "7de0786e015871bbc528e9ed79e352b3edebb33f74215ef1961f7c7762a6684e",
+          "dirty": false
+        }
+      }
+    },
+    {
+      "opId": "3dc8b48e-340e-42eb-9908-13f9e57cfdfd",
+      "requestHash": "834307dfbda11800ab12daa4d52c39f8cae2e489cfdc13443f19c75e8a9072c4",
+      "at": "2026-11-22T15:00:04.223Z",
+      "actor": "agent",
+      "type": "review",
+      "data": {
+        "attempt": "b2841da0-a41a-4573-a7d4-feb4c2f2967e",
+        "text": "확인한 가구 검색 결과를 검토한다."
+      }
+    }
+  ]
+}

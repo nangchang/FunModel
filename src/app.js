@@ -892,7 +892,7 @@ function designPanel() {
     : picked.length ? `<h3>판재 ${picked.length}개 선택</h3><div class="row">${custom ? (kit ? '' : btn(picked.every(q => q.g && q.g === picked[0].g) ? '묶음 풀기' : '묶기', 'group')) + btn('복제', 'dupPart') + btn('삭제', 'delPart', '', 'danger') : ''}${btn('선택 해제', 'desel')}</div>` : ''}
     ${kit ? '' : `<div class="row"><h3>내 부품</h3><button class="ib" data-a="newKit">${icon('plus')}새 부품</button></div>
     ${store.kits.length ? `<div class="cards">${store.kits.map(k => `<div class="card"><button data-a="useKit" data-kit="${esc(k.id)}"><b>${esc(k.name)}</b><small>판재 ${k.parts.length}개 · ${size(M.bounds(k.parts))}</small></button><button class="ib mini" data-a="mode" data-v="part" data-id="${esc(k.id)}" aria-label="${esc(k.name)} 부품 편집" title="부품 편집">${icon('pencil')}</button></div>`).reverse().join('')}</div>` : ''}
-    <div class="row">${btn(picked.length ? `고른 판재 ${picked.length}개를 내 부품에 저장` : '이 가구를 내 부품에 저장', 'saveKit', issue ? 'disabled' : '')}</div>
+    <div class="row">${btn(picked.length ? `고른 판재 ${picked.length}개를 내 부품에 저장` : '이 가구를 내 부품에 저장', 'saveKit', issue || !parts.length ? 'disabled' : '')}</div>
     <p class="hint">${store.kits.length ? '내 부품을 누르면 이 가구에 한 덩어리로 놓입니다.' : '다시 쓸 것을 부품으로 만들어 두면 어느 가구에서든 꺼내 씁니다.'}${custom ? '' : ' 치수로 만든 가구에 넣으면 직접 편집으로 바뀝니다(되돌리기 가능).'}</p>`}`;
   const dims = () => `<div class="grid">${(pv => M.KINDS[d.kind].fields.map(f => (f.color ? colorFld(f.label, 'param.' + f.k, pv[f.k]) : fld(f.label, 'param.' + f.k, pv[f.k], f.unit, f.min))).join(''))(M.paramsOf(d))}</div>
     <p class="hint">${M.KINDS[d.kind].ready ? '기성품의 크기와 색을 조절할 수 있습니다. 간섭 판정과 도면, DAE에는 곡면 대신 감싸는 상자를 씁니다.' : `판재 ${parts.length}개가 치수에서 자동으로 만들어집니다.`} 직접 편집으로 바꾸면 판재를 하나씩 고칠 수 있지만 치수 폼은 쓸 수 없습니다(되돌리기 가능).</p>
@@ -1346,7 +1346,7 @@ $('#file').addEventListener('change', async e => {
   }
   if (!p) return toast('읽을 수 없는 파일입니다');
   if (lib) { // 가구만 든 파일: 방은 만들지 않고 공용 목록에 없는 가구만 더한다(되돌리기 가능)
-    if (isHouse()) go('design');
+    if (isHouse() || isPart()) go('design');
     const n = proj.library.length;
     commit(() => M.adopt(proj.library, p));
     return toast(proj.library.length > n ? `가구 ${proj.library.length - n}개를 불러왔습니다` : '새로 더할 가구가 없습니다');

@@ -679,6 +679,32 @@ test('내 부품: 가구에서 고른 판재를 저장해 어느 가구에서나
   expect(await page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId); return [d.name, d.parts.map(p => [p.name, p.y, 'g' in p])]; })).toEqual(['서랍 앞판', [['서랍 앞판 1', 0, false], ['손잡이 1', 109, false]]]);
 });
 
+test('부품 단계에서 가구 파일을 불러오면 가구 목록에서 되돌릴 수 있다', async ({ page }) => {
+  await example(page);
+  await page.locator('header [data-a=mode][data-v=part]').click();
+  const library = await page.evaluate(() => [{ ...app.store.library[0], name: '불러온 가구' }]);
+  const imported = () => page.evaluate(() => app.store.library.some(d => d.name === '불러온 가구'));
+  await page.locator('#file').setInputFiles({ name: 'library.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ library })) });
+  await expect.poll(imported).toBe(true);
+  await page.locator('header [data-a=undo]').click();
+  await expect.poll(imported).toBe(false);
+  await page.locator('header [data-a=redo]').click();
+  await expect.poll(imported).toBe(true);
+});
+
+test('판재가 없는 가구는 내 부품에 저장할 수 없다', async ({ page }) => {
+  await example(page);
+  const panel = page.locator('#pbody');
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  await panel.locator('[data-a=newDefUI]').click();
+  await panel.locator('[data-a=newDef][data-v=custom]').click();
+  await panel.locator('[data-a=pickPart]').click();
+  await panel.locator('[data-a=delPart]').click();
+  await expect(panel.locator('[data-a=saveKit]')).toBeDisabled();
+  await panel.locator('[data-a=addPart]').click();
+  await expect(panel.locator('[data-a=saveKit]')).toBeEnabled();
+});
+
 test('부품 단계: 판재로 부품을 따로 만들어 고치고 가구에 넣는다', async ({ page }) => {
   await example(page);
   const panel = page.locator('#pbody'), menu = page.locator('#menu'), undo = page.locator('header [data-a=undo]');

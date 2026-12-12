@@ -61,8 +61,8 @@
   <div class="brand"><img src="logo.svg" alt="">FunModel</div>
   <div id="shared"><span></span><button class="btn pri" data-a="copyShared">내 방으로 복사</button><button class="btn" data-a="closeShared">닫기</button></div>
   <button class="ib room edit" data-a="rooms" aria-label="방 바꾸기" aria-haspopup="dialog"><span id="pname"></span><svg class="ico" aria-hidden="true"><use href="icons.svg#down"/></svg></button>
-  <div class="seg modes edit" role="group" aria-label="작업 모드">
-    <button data-a="mode" data-v="room"><svg class="ico" aria-hidden="true"><use href="icons.svg#layout"/></svg>배치</button><button data-a="mode" data-v="house" title="집 전체 배치도"><svg class="ico" aria-hidden="true"><use href="icons.svg#house"/></svg>집</button><button data-a="mode" data-v="lib"><svg class="ico" aria-hidden="true"><use href="icons.svg#sofa"/></svg>가구</button><button data-a="mode" data-v="design"><svg class="ico" aria-hidden="true"><use href="icons.svg#pencil"/></svg>설계</button>
+  <div class="seg modes edit" role="group" aria-label="작업 순서"><!-- 작은 것에서 큰 것으로: 부품·가구 설계 → 가구 → 방 배치 → 집 -->
+    <button data-a="mode" data-v="design" title="가구 설계: 치수나 부품으로 가구를 만듭니다"><svg class="ico" aria-hidden="true"><use href="icons.svg#pencil"/></svg>설계</button><i aria-hidden="true">›</i><button data-a="mode" data-v="lib" title="가구 관리: 만든 가구를 모아 봅니다"><svg class="ico" aria-hidden="true"><use href="icons.svg#sofa"/></svg>가구</button><i aria-hidden="true">›</i><button data-a="mode" data-v="room" title="방 배치: 방에 가구를 놓습니다"><svg class="ico" aria-hidden="true"><use href="icons.svg#layout"/></svg>배치</button><i aria-hidden="true">›</i><button data-a="mode" data-v="house" title="집 전체 배치도"><svg class="ico" aria-hidden="true"><use href="icons.svg#house"/></svg>집</button>
   </div>
   <span class="sp"></span>
   <div class="history edit">

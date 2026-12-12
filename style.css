@@ -46,6 +46,7 @@ header .brand::after, .history::after { content: ""; width: 1px; height: 22px; b
 .modes { background: none; }
 .modes button { min-height: 38px; }
 .modes button.on { background: var(--accent-soft); box-shadow: none; }
+.modes i { align-self: center; font-style: normal; color: var(--muted); opacity: .55; }
 .exp { padding-inline: 16px; font-size: 14px; min-height: 40px; white-space: nowrap; }
 .help span, body:is(:has(#start[open]), .viewing) :is(.edit, #panel), body:is(:has(#start[open]), .viewing) .brand::after { display: none; }
 body:has(#start[open]) .help span { display: inline; }
@@ -213,6 +214,8 @@ h3 { font-size: 14px; }
 .list :is(button, label) { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding: 12px; text-align: left; }
 .list :is(button, label):last-child { border-bottom: 0; }
 .list button.on { background: var(--accent-soft); color: var(--accent); }
+.list.scroll { max-height: min(270px, 38vh); overflow-y: auto; }
+.list.scroll > * { flex-shrink: 0; }
 .list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list small { font-size: 11px; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; }
 .join { display: flex; align-items: center; gap: 6px; padding: 6px 0; font-size: 13px; color: var(--accent); }

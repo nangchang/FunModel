@@ -11,6 +11,15 @@ const KEY = 'funmodel-v2';
 const example = async page => { await page.goto('/'); await page.locator('#start button:not([data-a])').click(); }; // 첫 화면에서 "예시 방 둘러보기"
 const frame = page => page.evaluate(() => new Promise(r => requestAnimationFrame(r))); // 패널은 다음 프레임에 다시 그려진다
 const items = page => page.evaluate(() => app.proj.items.length);
+// 설계 화면의 손잡이: 고른 부품(여럿이면 감싸는 상자)의 가운데에서 잰 화면 좌표. 정사영에서 축 화살표와 고리의 반지름은 화면 높이 × 손잡이 크기 ÷ 8이다
+const handle = (page, dx, dz = 0) => page.locator('#c').evaluate((canvas, [dx, dz]) => {
+  const { x, y, width, height } = canvas.getBoundingClientRect(), { camera, proj, ui, M } = app;
+  const b = M.bounds(proj.library.find(d => d.id === ui.defId).parts.filter(p => ui.partIds.includes(p.id)));
+  const center = camera.position.clone().set(b.cx, (b.y0 + b.y1) / 2, b.cz).project(camera);
+  const radius = height * Math.min(2, Math.max(.8, 600 / height)) / 8;
+  return [x + (center.x + 1) * width / 2 + radius * dx, y + (1 - center.y) * height / 2 + radius * dz];
+}, [dx, dz]);
+const pull = async (page, from, to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps: 8 }); await page.mouse.up(); };
 const bed = p => p.evaluate(() => { const it = app.proj.items.find(i => app.M.defOf(app.proj, i).name === '퀸 침대'), r = app.camera.position.clone().set(it.x, app.M.shape(app.proj, it).y1 / 2, it.z).project(app.camera), c = document.querySelector('#c').getBoundingClientRect(); return { x: (r.x + 1) / 2 * c.width, y: (1 - r.y) / 2 * c.height }; }); // 침대가 화면에 찍히는 곳
 
 test('첫 화면: 치수를 넣고 시작하면 그 치수의 내 방이 저장된다', async ({ page }) => {
@@ -626,34 +635,113 @@ test('설계 화면: 치수를 바꾸면 가구 크기가 바뀌고 재단 목�
   await expect(page.locator('#pbody table.cut tr').nth(1)).toBeVisible(); // 머리줄 + 부품 줄
 });
 
-test('부품 보관함: 고른 부품을 묶음으로 저장해 다른 가구에 넣고, 지웠다가 되살린다', async ({ page }) => {
+test('부품 보관함: 고른 부품을 묶음으로 저장해 어느 가구에나 넣고, 지웠다가 되살린다', async ({ page }) => {
   await example(page);
   await page.locator('header [data-a=mode][data-v=design]').click();
-  await page.locator('#pbody select[data-f="ui.defId"]').selectOption({ label: '서랍장' });
-  await page.locator('#pbody [data-a=saveKit]').click();
+  const panel = page.locator('#pbody'), saveBtn = panel.locator('[data-a=saveKit]');
+  await panel.locator('select[data-f="ui.defId"]').selectOption({ label: '서랍장' });
+  await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
+  await expect(saveBtn).toHaveText('가구 전체 저장'); // 고르지 않으면 가구 전체
+  for (const name of ['서랍 앞판 1', '손잡이 1']) { // 목록의 체크는 화면에서 고른 것과 같은 선택이다
+    const box = panel.locator(`label:has(span:text-is("${name}")) input`);
+    await box.click();
+    await expect(box).toBeChecked();
+  }
+  await expect(saveBtn).toHaveText('고른 부품 2개 저장');
+  await saveBtn.click();
   const menu = page.locator('#menu');
-  await menu.locator('.all').click(); // 처음에는 모두 골라져 있다 → 모두 해제
-  await menu.locator('.btn.pri').click();
-  await expect(menu).toBeVisible(); // 고른 부품이 없으면 저장하지 않는다
-  for (const name of ['서랍 앞판 1', '손잡이 1']) await menu.locator(`label:has(span:text-is("${name}")) input`).check();
   await menu.locator('[name=kit]').fill('서랍 앞판');
   await menu.locator('.btn.pri').click();
   await expect(page.locator('#toast')).toContainText('보관함에 저장했습니다');
   expect(await page.evaluate(() => app.store.kits.map(k => [k.name, k.parts.map(p => [p.name, p.x, p.y, p.z])]))).toEqual([['서랍 앞판', [['서랍 앞판 1', 0, 0, 0], ['손잡이 1', 367, 109, 18]]]]);
 
-  await page.locator('#pbody [data-a=newDefUI]').click();
-  await page.locator('#pbody [data-a=newDef][data-v=custom]').click();
+  // 치수로 만든 가구에도 바로 넣는다: 부품 직접 편집으로 바뀌고, 넣은 묶음이 통째로 골라진다. 되돌리기 한 번에 치수 가구로
+  const def = () => page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId), ps = app.M.partsOf(d), on = ps.filter(p => app.ui.partIds.includes(p.id)); return [d.kind, ps.length, on.length, new Set(on.map(p => p.g)).size]; });
+  await panel.locator('[data-a=useKit]').click();
+  await expect.poll(def).toEqual(['custom', 36, 2, 1]);
+  await expect(panel.locator('h3')).toHaveText('부품 2개 선택');
+  await page.locator('header [data-a=undo]').click();
+  await expect.poll(def).toEqual(['drawers', 34, 0, 0]);
+
+  await panel.locator('[data-a=newDefUI]').click();
+  await panel.locator('[data-a=newDef][data-v=custom]').click();
   const parts = () => page.evaluate(() => app.proj.library.find(d => d.id === app.ui.defId).parts.map(p => [p.name, p.y]));
-  await page.locator('#pbody [data-a=useKit]').click();
+  await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
+  await panel.locator('[data-a=useKit]').click();
   await expect.poll(parts).toEqual([['판재', 0], ['서랍 앞판 1', 18], ['손잡이 1', 127]]); // 있는 판재(18mm) 위에, 서로의 위치는 그대로
   await page.locator('header [data-a=undo]').click();
   await expect.poll(parts).toEqual([['판재', 0]]);
   await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.kits?.length, KEY)).toBe(1); // 가구에서 되돌려도 보관함은 남고 저장된다
 
-  await page.locator('#pbody [data-a=delKit]').click();
-  await expect(page.locator('#pbody [data-a=useKit]')).toHaveCount(0);
+  await panel.locator('[data-a=newDefUI]').click(); // 새 가구를 보관한 묶음으로 시작한다
+  await panel.locator('[data-a=newDef][data-kit]').click();
+  expect(await page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId); return [d.name, d.parts.map(p => [p.name, p.y, 'g' in p])]; })).toEqual(['서랍 앞판', [['서랍 앞판 1', 0, false], ['손잡이 1', 109, false]]]);
+
+  await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
+  await panel.locator('[data-a=delKit]').click();
+  await expect(panel.locator('[data-a=useKit]')).toHaveCount(0);
   await page.locator('#toast button').click(); // [되돌리기]
-  await expect(page.locator('#pbody [data-a=useKit]')).toHaveCount(1);
+  await expect(panel.locator('[data-a=useKit]')).toHaveCount(1);
+});
+
+test('부품 묶음: 여러 부품을 함께 옮기고 돌리며, 묶으면 화면에서 통째로 골라진다', { tag: '@render' }, async ({ page }) => {
+  await example(page);
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  const panel = page.locator('#pbody'), rows = panel.locator('[data-a=pickPart]');
+  await panel.locator('[data-a=newDefUI]').click();
+  await panel.locator('[data-a=newDef][data-v=custom]').click();
+  await page.locator('header [data-a=view][data-v=plan]').click();
+  await rows.first().click();
+  await panel.locator('[data-a=dupPart]').click(); // 둘째 판재: 오른쪽으로 50mm
+  await expect(rows).toHaveCount(2);
+  await rows.first().click({ modifiers: ['Shift'] }); // Shift로 더한다
+  await expect(panel.locator('h3')).toHaveText('부품 2개 선택');
+  const spots = () => page.evaluate(() => app.proj.library.find(d => d.id === app.ui.defId).parts.map(p => [p.x, p.z, p.ry]));
+  const picked = () => page.evaluate(() => app.ui.partIds.length);
+
+  await frame(page);
+  await pull(page, await handle(page, .85), await handle(page, 1.6)); // 감싸는 상자 가운데의 x 화살표
+  await expect.poll(async () => (await spots())[0][0]).toBeGreaterThan(0);
+  const [[x0, z0], [x1, z1]] = await spots();
+  expect([x1 - x0, z0, z1]).toEqual([50, 0, 0]); // 서로의 위치는 그대로
+
+  await panel.locator('[data-a=group]').click(); // 묶기
+  const mid = await handle(page, 0);
+  await page.keyboard.press('Escape');
+  await expect.poll(picked).toBe(0);
+  await page.mouse.click(...mid);
+  await expect.poll(picked).toBe(2); // 화면에서 누르면 통째로
+  await rows.first().click();
+  await expect.poll(picked).toBe(1); // 목록에서는 하나만
+  await page.keyboard.press('Escape'); // 고른 부품의 손잡이가 누를 자리를 가리지 않게
+  await page.mouse.click(...mid);
+  await expect.poll(picked).toBe(2);
+  await expect(panel.locator('[data-a=group]')).toHaveText('묶음 풀기');
+
+  await page.locator('#hud [data-a=gmode][data-v=rotate]').click();
+  await frame(page);
+  const ring = 1.5 * Math.SQRT1_2; // 바깥 고리는 축 화살표의 1.5배 반지름이다.
+  await pull(page, await handle(page, ring, ring), await handle(page, -ring, ring));
+  await expect.poll(async () => Math.abs((await spots())[0][2])).toBeGreaterThan(5);
+  const turned = await spots();
+  expect([turned[0][2] === turned[1][2], Math.abs(turned[0][2] % 5), turned[0][1] !== turned[1][1]]).toEqual([true, 0, true]); // 같은 각도로, 가운데를 중심으로 돈다
+
+  await page.locator('[data-a=undo]').click();
+  await expect.poll(spots).toEqual([[x0, 0, 0], [x1, 0, 0]]);
+  await panel.locator('[data-a=group]').click(); // 묶음 풀기
+  await page.keyboard.press('Escape');
+  await page.mouse.click(...mid);
+  await expect.poll(picked).toBe(1);
+});
+
+test('작업 순서: 헤더는 설계·가구·배치·집 순이고, 방 탭에서 바로 집에 배치한다', async ({ page }) => {
+  await example(page);
+  expect(await page.locator('header .modes button').evaluateAll(els => els.map(el => el.dataset.v))).toEqual(['design', 'lib', 'room', 'house']);
+  await page.locator('#pbody [data-a=tab][data-k=tab][data-v=room]').click();
+  await page.locator('#pbody [data-a=toHouse]').click();
+  await expect.poll(() => page.evaluate(() => [app.ui.mode, !!app.proj.home, app.ui.roomId === app.proj.id])).toEqual(['house', true, true]);
+  await page.locator('#pbody [data-a=houseEdit]').click();
+  await expect(page.locator('#pbody [data-a=mode][data-v=house]')).toBeVisible(); // 배치한 방은 방 탭에서 집 배치도로 간다
 });
 
 test('부품 손잡이: 평면에서 옮기고 5도 단위로 돌리면 입력과 되돌리기에 반영된다', { tag: '@render' }, async ({ page }) => {
@@ -664,20 +752,7 @@ test('부품 손잡이: 평면에서 옮기고 5도 단위로 돌리면 입력�
   await page.locator('header [data-a=view][data-v=plan]').click();
   await page.locator('#pbody [data-a=pickPart]').click();
 
-  const point = (dx, dz = 0) => page.locator('#c').evaluate((canvas, [dx, dz]) => {
-    const { x, y, width, height } = canvas.getBoundingClientRect(), { camera, proj, ui } = app;
-    const p = proj.library.find(d => d.id === ui.defId).parts[0];
-    const center = camera.position.clone().set(p.x + p.w / 2, p.y + p.h / 2, p.z + p.d / 2).project(camera);
-    // 정사영에서 축 화살표와 고리의 반지름은 화면 높이 × 손잡이 크기 ÷ 8이다.
-    const radius = height * Math.min(2, Math.max(.8, 600 / height)) / 8;
-    return [x + (center.x + 1) * width / 2 + radius * dx, y + (1 - center.y) * height / 2 + radius * dz];
-  }, [dx, dz]);
-  const drag = async (from, to) => {
-    await page.mouse.move(...from);
-    await page.mouse.down();
-    await page.mouse.move(...to, { steps: 8 });
-    await page.mouse.up();
-  };
+  const point = (dx, dz) => handle(page, dx, dz), drag = (from, to) => pull(page, from, to);
 
   const x = page.locator('[data-f="part.x"]'), ry = page.locator('[data-f="part.ry"]');
   await expect(x).toHaveValue('0');

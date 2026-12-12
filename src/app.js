@@ -154,6 +154,7 @@ function load() {
 }
 let largeSource = null;
 const store = load();
+if (!store.houses) M.initHouses(store);
 if (largeSource && !location.hash.startsWith('#room=')) await prepareAnchor(largeSource);
 largeSource = null;
 if (locked) window.fmBar?.('지금은 저장되지 않습니다', '이 저장본은 더 새 버전에서 만들었습니다. 새로 고침하세요(예전 화면이 캐시에 남았을 수 있습니다).', true); // index.html의 오류 안내 막대
@@ -162,8 +163,11 @@ if (locked) window.fmBar?.('지금은 저장되지 않습니다', '이 저장본
 const shareHash = location.hash.startsWith('#room='), shared = shareHash ? await M.decodeShare(location.hash.slice(6)) : null;
 let viewing = shared?.room ? shared : null;
 let proj = viewing || store.projects.find(p => p.id === store.cur) || store.projects[0];
-const ui = { mode: 'room', view: '3d', tab: 'add', dtab: 'edit', sel: null, defId: null, partId: null, q: '', cat: '전체', pick: null, walk: false }; // q: 가구 검색어, cat: 가구 탭의 분류, pick: 밑그림 점 찍기 { kind: 'scale' | 'origin', pts }, walk: 통로 보기(저장하지 않음)
+const ui = { mode: 'room', view: '3d', side: 'E', tab: 'add', dtab: 'edit', sel: null, defId: null, partId: null, q: '', cat: '전체', pick: null, walk: false }; // q: 가구 검색어, cat: 가구 탭의 분류, pick: 밑그림 점 찍기 { kind: 'scale' | 'origin', pts }, walk: 통로 보기(저장하지 않음)
 const hist = { undo: [], redo: [] };
+let house = null, draft = null; // 집 도면과 적용 전인 모양 변경·분할·병합
+const houseRoom = () => store.projects.find(p => p.home?.level === M.currentLevel(store) && p.id === ui.roomId);
+const isHouse = () => ui.mode === 'house';
 let bad = { items: new Map(), doors: new Set() };
 
 const curDef = () => proj.library.find(d => d.id === ui.defId);
@@ -176,14 +180,30 @@ const selPart = () => { const d = curDef(); return d?.kind === 'custom' ? d.part
 
 function setProj(p) { if (!viewing) { store.projects[store.projects.indexOf(proj)] = p; store.cur = p.id; store.library = p.library; } proj = p; } // 지금 방의 library가 곧 공용 가구 목록(보기 방의 library는 그 방 것)
 // shortcut: 스냅숏마다 밑그림(data URL, 수백 KB)까지 복사된다(최대 60개), 메모리가 문제 되면 bg를 되돌리기 기록 밖에 둔다
-function snap() { needsSave = true; hist.undo.push(JSON.stringify(proj)); if (hist.undo.length > 60) hist.undo.shift(); hist.redo = []; }
+// 집에서는 방을 통째로 교체하거나 home을 새로 지정하거나 문을 추가한다. 밑그림과 가구를 매번 복제하지 않는다.
+const snapshot = () => isHouse() ? { cur: proj.id, selected: ui.roomId, houseId: store.houseId, houses: structuredClone(store.houses), openWalls: store.openWalls, projects: store.projects.map(p => ({ ...p, openings: [...p.openings] })) } : JSON.stringify(proj);
+function snap() { needsSave = true; hist.undo.push(snapshot()); if (hist.undo.length > 60) hist.undo.shift(); hist.redo = []; }
 function commit(fn) { if (viewing) return; snap(); fn(); refresh(); }
-function travel(from, to) { if (!from.length || viewing) return; to.push(JSON.stringify(proj)); setProj(JSON.parse(from.pop())); refresh(); }
+function travel(from, to) {
+  if (draft) return closeDraft();
+  if (!from.length || viewing) return;
+  to.push(snapshot());
+  const state = from.pop();
+  if (isHouse()) {
+    store.houses = state.houses; store.houseId = state.houseId;
+    store.projects = state.projects; store.cur = state.cur; store.openWalls = state.openWalls; ui.roomId = state.selected;
+    proj = store.projects.find(p => p.id === store.cur);
+  } else setProj(JSON.parse(state));
+  refresh();
+  if (isHouse()) fit();
+}
 function refresh() { // 모든 변경 뒤: 값 범위를 다시 맞추고(sanitize) 장면·패널·저장을 갱신
-  setProj(M.sanitize(proj));
+  if (!isHouse()) setProj(M.sanitize(proj));
   if (ui.sel && !selItem() && !selOpen() && !selBlock() && !selPiece() && !selWall()) ui.sel = null;
   if (!proj.bg) ui.pick = null;
-  rebuild(); renderPanel(); save();
+  rebuild();
+  if (isHouse() && store.openWalls?.length) M.updateLevelWalls(store, house); // 끌기를 마친 뒤 더는 맞닿지 않는 구간은 닫는다
+  renderPanel(); save();
 }
 
 let saveT = 0, toastT = 0, unconfirmed = null;
@@ -365,12 +385,29 @@ function dressExample() {
   };
   plant(2910, 0, 470, 1.16); plant(222, 800, 2680, .42); plant(2800, 730, 3340, .34);
 }
-function buildRoom() {
+function buildRoom(proj, hideSelection) {
   const { room } = proj;
-  bad = M.conflicts(proj);
-  if (start.open && ui.view === '3d') dressExample();
-  floor.color.set(room.floor);
-  for (const c of M.cells(room).inn) world.add(floorBox(c));
+  bad = house ? { items: new Map(), doors: new Set() } : M.conflicts(proj);
+  if (house) {
+    for (const c of house.floors) {
+      const m = box({ ...c, y: -50, h: 50 }, c.color, L.none);
+      world.add(m);
+      if (c.id) { m.userData.room = c.id; pick.push(m); }
+    }
+    for (const r of house.rooms) {
+      const on = !hideSelection && r.id === ui.roomId, clash = house.clash.has(r.id);
+      const b = r.mid;
+      labels.push({ v: new THREE.Vector3(b.x + b.w / 2, 0, b.z + b.d / 2), text: r.name, cls: 'roomLabel' + (clash ? ' bad' : on ? ' on' : '') });
+      if ((on && ui.view === 'plan') || clash) for (const s of r.edges) {
+        const b = M.spanBox(s, s.s0, s.s1, 0, 30, 1, 1);
+        world.add(outline(b, clash ? L.bad : L.sel));
+      }
+    }
+  } else {
+    if (start.open && ui.view === '3d') dressExample();
+    floor.color.set(room.floor);
+    for (const c of M.cells(room).inn) world.add(floorBox(c));
+  }
   if (selPiece()) world.add(outline({ ...selPiece(), y: 0, h: room.h }, L.sel));
   if (proj.bg) { // 바닥 바로 위, 가구·러그 아래
     const g = proj.bg, h = g.w * g.ar;
@@ -378,7 +415,7 @@ function buildRoom() {
     const m = new THREE.Mesh(FLAT, new THREE.MeshBasicMaterial({ map: bgTex, transparent: true, opacity: g.op, depthWrite: false }));
     m.scale.set(g.w, 1, h); m.position.set(g.x + g.w / 2, 2, g.z + h / 2); tmp.push(m.material); world.add(m);
   }
-  if (ui.walk) { // 밑그림 위·가구 아래. 방이 바뀔 때(refresh = 새 객체)만 계산한다
+  if (ui.walk && (!house || houseWalkable())) { // 집은 방을 끄는 동안 통로 계산을 미룬다
     if (walkFor !== proj) { walked = M.walk(proj); walkFor = proj; }
     if (walked.none.length) world.add(new THREE.Mesh(geom(walked.none.flatMap(r => { const a = [r.x, 3, r.z], b = [r.x + r.w, 3, r.z], c = [r.x + r.w, 3, r.z + r.d], d = [r.x, 3, r.z + r.d]; return [...a, ...b, ...c, ...a, ...c, ...d]; })), WALK));
   }
@@ -392,7 +429,7 @@ function buildRoom() {
   for (const o of proj.openings) {
     const on = ui.sel?.id === o.id;
     if (o.type === 'window' && ui.view === '3d') {
-      const [sg, i] = segOf(o), t = sg[i]?.inner ? 0 : -M.WT / 2;
+      const [sg, i] = segOf(o, proj), t = sg[i]?.inner ? 0 : -M.WT / 2;
       const frame = (x, w, y, h) => {
         const m = box(M.spanBox(o, o.pos + x, o.pos + x + w, t - 46, t + 46, o.sill + y, o.sill + y + h), '#ffffff', L.none);
         m.userData.wall = sg[i]?.inner ? null : o.wall; m.castShadow = false; world.add(m);
@@ -404,15 +441,15 @@ function buildRoom() {
       const l = new THREE.LineLoop(geom(M.doorZone(o).flatMap(([x, z]) => [x, 4, z])), bad.doors.has(o.id) ? L.bad : on ? L.sel : L.door);
       l.renderOrder = 9; world.add(l);
     }
-    if (on) { const [sg, i] = segOf(o), t = sg[i]?.inner ? M.WT / 2 : 0; world.add(outline(M.spanBox(o, o.pos, o.pos + o.w, t - M.WT, t, o.sill, o.sill + o.h), L.sel)); } // 안쪽 벽은 선 양쪽으로 반씩
+    if (on) { const [sg, i] = segOf(o, proj), t = sg[i]?.inner ? M.WT / 2 : 0; world.add(outline(M.spanBox(o, o.pos, o.pos + o.w, t - M.WT, t, o.sill, o.sill + o.h), L.sel)); } // 안쪽 벽은 선 양쪽으로 반씩
   }
   for (const it of proj.items) {
     const d = M.defOf(proj, it), parts = M.partsOf(d), b = M.bounds(parts), g = new THREE.Group(), on = ui.sel?.id === it.id, why = bad.items.get(it.id);
     g.position.set(it.x, it.y, it.z); g.rotation.y = it.rot * M.DEG; g.userData.item = it.id;
     for (const p of parts) g.add(box({ ...p, x: p.x - b.cx, z: p.z - b.cz }, p.color));
     if (on || why) g.add(outline({ x: -b.W / 2 - 5, y: 0, z: -b.D / 2 - 5, w: b.W + 10, h: b.y1 + 5, d: b.D + 10 }, why ? L.bad : L.sel));
-    world.add(g); pick.push(g);
-    if (ui.view === 'plan') labels.push({ v: new THREE.Vector3(it.x, it.y + b.y1, it.z), text: d.name, cls: 'name' });
+    world.add(g); if (!house) pick.push(g);
+    if (!house && ui.view === 'plan') labels.push({ v: new THREE.Vector3(it.x, it.y + b.y1, it.z), text: d.name, cls: 'name' });
     if (on) { // 선택한 가구에서 네 벽까지 거리, 문·서랍을 여는 데 드는 바닥(막히면 빨강)
       for (const z of M.openZones(proj, it)) { const l = new THREE.LineLoop(geom(z.poly.flatMap(([x, v]) => [x, 4, v])), z.blocked ? L.bad : L.door); l.renderOrder = 9; world.add(l); }
       const s = M.shape(proj, it), y = 5, { left, right, top, bottom } = M.wallGaps(proj, it, s);
@@ -433,26 +470,33 @@ function buildDesign() {
   }
   dim([b.x0, 0, b.z1 + 100], [b.x1, 0, b.z1 + 100]); dim([b.x1 + 100, 0, b.z0], [b.x1 + 100, 0, b.z1]); dim([b.x0 - 100, 0, b.z1], [b.x0 - 100, b.y1, b.z1]);
 }
-function rebuild() {
+function rebuild(hideSelection = false) {
   gizmo.detach(); tmp.forEach(g => g.dispose()); tmp = []; world.clear(); pick = []; labels = []; dimPts = [];
-  const r = proj.room, span = Math.hypot(r.w, r.d, r.h);
-  sun.target.position.set(r.w / 2, 0, r.d / 2);
+  house = isHouse() ? M.housePlan(draft?.projects ? { ...store, projects: draft.projects, openWalls: draft.openWalls } : store) : null;
+  if (house && !houseRoom()) ui.roomId = house.rooms[0].id;
+  world.position.set(house?.x0 || 0, 0, house?.z0 || 0); // 왼쪽 끝 방을 끌어도 집 좌표의 원점은 고정한다
+  const r = house?.room || proj.room, span = Math.hypot(r.w, r.d, r.h);
+  sun.target.position.set(r.w / 2, 0, r.d / 2).add(world.position);
   sun.position.set(-.55, 1.6, .8).multiplyScalar(span).add(sun.target.position);
   Object.assign(sun.shadow.camera, { left: -span / 2, right: span / 2, top: span / 2, bottom: -span / 2, far: span * 3 });
   sun.shadow.camera.updateProjectionMatrix();
-  sun.castShadow = renderer.shadowMap.enabled = ui.mode === 'room' && ui.view === '3d';
+  sun.castShadow = renderer.shadowMap.enabled = (ui.mode === 'room' || !!house) && ui.view === '3d';
   renderer.shadowMap.needsUpdate = true;
-  if (ui.mode === 'room') buildRoom(); else buildDesign();
+  if (isHouse()) { if (house) buildRoom(house, hideSelection); }
+  else if (ui.mode === 'room') buildRoom(proj); else buildDesign();
+  if (draft && draft.kind !== 'merge') drawDraft();
   if (dimPts.length) { const l = new THREE.LineSegments(geom(dimPts), L.dim); l.renderOrder = 9; world.add(l); }
   const box = $('#labels');
   while (box.children.length < labels.length) box.append(document.createElement('div'));
   [...box.children].forEach((el, i) => { el.hidden = !labels[i]; if (labels[i]) { el.textContent = labels[i].text; el.className = labels[i].cls; } });
   const n = ui.mode === 'room' ? bad.items.size : 0;
   const pk = ui.pick && (ui.pick.kind === 'origin' ? '그림 속 방의 왼쪽 위 모서리를 찍으세요' : ui.pick.pts.length ? '둘째 점을 찍으세요' : '첫째 점을 찍으세요');
-  const w = ui.walk && walked, wk = w && (w.area ? `<span class="chip warn">닿지 않는 바닥 ${Math.max(.1, w.area).toFixed(1)} m²</span>` : `<span class="chip ok">${w.doors ? '통로 막힘 없음' : '문이 없어 통로를 볼 수 없습니다'}</span>`);
+  const w = ui.walk && walked, wk = w && (w.area ? `<span class="chip warn">닿지 않는 바닥 ${Math.max(.1, w.area).toFixed(1)} m²</span>` : `<span class="chip ok">${w.doors ? '통로 막힘 없음' : house ? '바깥문이 있어야 통로를 볼 수 있습니다' : '문이 없어 통로를 볼 수 없습니다'}</span>`);
+  const walk = `<button class="btn${ui.walk ? ' on' : ''}" data-a="walk" aria-pressed="${ui.walk}" title="문에서 사람 폭 600mm로 걸어서 닿지 않는 바닥을 칠합니다">${icon('walk')}통로 보기</button>${wk ? ' ' + wk : ''}`;
+  $('#hud').classList.toggle('empty', isHouse() && !house);
   $('#hud').innerHTML = start.open ? `<div class="preview">${icon('sofa')}<b>침실 예시</b> ${fmt(proj.room.w)} × ${fmt(proj.room.d)} mm</div>`
-    : pk ? `<span class="chip pick">${pk}</span> <button class="btn" data-a="desel">취소</button>`
-    : ui.mode === 'room' ? `${n ? `<span class="chip bad">겹침·막힘 ${n}</span> ` : ''}<button class="btn${ui.walk ? ' on' : ''}" data-a="walk" aria-pressed="${ui.walk}" title="문에서 사람 폭 600mm로 걸어서 닿지 않는 바닥을 칠합니다">${icon('walk')}통로 보기</button>${wk ? ' ' + wk : ''}`
+    : isHouse() ? houseHud(walk) : pk ? `<span class="chip pick">${pk}</span> <button class="btn" data-a="desel">취소</button>`
+    : ui.mode === 'room' ? (n ? `<span class="chip bad">겹침·막힘 ${n}</span> ` : '') + walk
     : gizmo.object ? `<div class="seg">${[['translate', '이동'], ['rotate', '회전']].map(([v, t]) => `<button data-a="gmode" data-v="${v}"${v === gizmo.mode ? ' class="on"' : ''}>${t}</button>`).join('')}</div>` : ''; // 고른 부품을 끌 때: 화살표(이동) / 고리(회전)
   world.updateMatrixWorld(true); // 다음 프레임을 그리기 전에 눌러도 새 물체가 잡히게
   invalidate();
@@ -463,12 +507,12 @@ const v3 = new THREE.Vector3();
 function invalidate() { if (!dirty) { dirty = true; requestAnimationFrame(render); } }
 function render() {
   dirty = false;
-  const plan = ui.view === 'plan', r = proj.room, c = camera.position, w = stage.clientWidth, h = stage.clientHeight;
+  const plan = ui.view === 'plan', r = house?.room || proj.room, c = v3.copy(camera.position).sub(world.position), w = stage.clientWidth, h = stage.clientHeight;
   const inside = { N: c.z > 0, S: c.z < r.d, W: c.x > 0, E: c.x < r.w }; // 카메라 쪽 벽은 숨겨 안이 보이게
   for (const m of world.children) if (m.userData.wall || m.userData.top) m.visible = plan ? !m.userData.top : !m.userData.wall || inside[m.userData.wall]; // 안쪽 벽(wall 없음)은 3D에서 늘 보이고 평면에서는 문 위 조각만 숨긴다
   renderer.render(scene, camera);
   labels.forEach((l, i) => {
-    const el = $('#labels').children[i]; v3.copy(l.v).project(camera);
+    const el = $('#labels').children[i]; v3.copy(l.v).add(world.position).project(camera);
     el.hidden = Math.abs(v3.z) > 1; el.style.transform = `translate(-50%,-50%) translate(${(v3.x + 1) / 2 * w}px,${(1 - v3.y) / 2 * h}px)`;
   });
 }
@@ -484,14 +528,17 @@ function resize() {
   invalidate();
 }
 function fit() {
-  const d = curDef(), b = ui.mode === 'room' ? { x0: 0, x1: proj.room.w, z0: 0, z1: proj.room.d, y1: proj.room.h } : M.bounds(d ? M.partsOf(d) : []);
+  const d = curDef(), r = house?.room || proj.room, { x, z } = world.position;
+  const b = ui.mode === 'room' || isHouse() ? { x0: x, x1: x + r.w, z0: z, z1: z + r.d, y1: r.h } : M.bounds(d ? M.partsOf(d) : []);
   const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, W = b.x1 - b.x0, D = b.z1 - b.z0, a = stage.clientWidth / stage.clientHeight || 1;
   if (ui.view === 'plan') {
     orthoH = Math.max(D / 2, W / 2 / a) * 1.15 + 250; ortho.zoom = 1;
     controls.target.set(cx, 0, cz); ortho.position.set(cx, 50000, cz);
   } else {
     const half = Math.atan(Math.tan(persp.fov * M.DEG / 2) * Math.min(1, a)), dist = Math.hypot(W, D, b.y1) / 2 / Math.sin(half) * (start.open && stage.clientHeight > 480 ? 1.17 : 1.25);
-    controls.target.set(cx, b.y1 / 3, cz); persp.position.set(cx + dist * .45, b.y1 / 3 + dist * .6, cz + dist * .66);
+    controls.maxDistance = Math.max(60000, dist * 2); persp.far = Math.max(200000, dist * 3);
+    const [dx, dy, dz] = house ? [.33, .81, .48] : [.45, .6, .66]; // 집은 안쪽 벽 너머도 보이도록 조금 더 위에서 본다
+    controls.target.set(cx, b.y1 / 3, cz); persp.position.set(cx + dist * dx, b.y1 / 3 + dist * dy, cz + dist * dz);
   }
   resize(); controls.update();
 }
@@ -505,9 +552,15 @@ function setView() { // 평면 = 바로 위에서 보는 정사영(회전 잠금
   camera = plan ? ortho : persp; controls.object = camera; gizmo.camera = camera;
   controls.enableRotate = !plan; controls.maxPolarAngle = plan ? 0 : Math.PI / 2 - .02;
   controls.touches.ONE = plan ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE; controls.mouseButtons.LEFT = plan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
-  fit(); rebuild();
+  rebuild(); fit();
 }
 function go(mode, defId) { // defId: 생략 = 지금 것 유지, null = 새 가구 고르기 화면
+  draft = null;
+  if (isHouse() !== (mode === 'house')) {
+    if (isHouse()) setProj(M.sanitize({ ...proj, library: store.library })); // 집에서는 sanitize를 건너뛴다. 다른 방에서 지운 가구가 이 방에 남아 있을 수 있다
+    hist.undo = []; hist.redo = []; $('#pbody').scrollTop = 0;
+    if (mode === 'house') { ui.view = 'plan'; if (proj.home?.level === M.currentLevel(store)) ui.roomId = proj.id; }
+  }
   Object.assign(ui, { mode, sel: null, partId: null, pick: null, defId: defId !== undefined ? defId : curDef() ? ui.defId : proj.library[0]?.id ?? null });
   setView(); renderPanel();
 }
@@ -532,6 +585,14 @@ let down = null, drag = null, gz = 0;
 canvas.addEventListener('pointerdown', e => {
   if (!e.isPrimary) return;
   down = { x: e.clientX, y: e.clientY };
+  if (draft) return;
+  if (house && ui.view === 'plan' && !viewing) {
+    const h = hitTest(e), p = h && store.projects.find(p => p.id === h.data.room);
+    if (!p || !(e.pointerType === 'mouse' ? e.button === 0 : ui.roomId === p.id)) return;
+    plane.constant = 0;
+    drag = { room: p, dx: p.home.x - h.point.x, dz: p.home.z - h.point.z, moved: false };
+    controls.enabled = false; canvas.setPointerCapture(e.pointerId); return;
+  }
   if (ui.mode !== 'room' || viewing || start.open || ui.pick) return; // 점 찍기 중에는 가구를 끌지 않는다(화면 이동·확대는 된다)
   const h = hitTest(e), id = h?.data.item;
   if (!id || !(e.pointerType === 'mouse' ? e.button === 0 : ui.sel?.id === id)) return;
@@ -544,11 +605,13 @@ canvas.addEventListener('pointermove', e => {
   if (!drag || !e.isPrimary) return;
   if (!drag.moved) {
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) return;
-    drag.moved = true; snap(); ui.sel = { type: 'item', id: drag.it.id };
+    drag.moved = true; snap();
+    if (drag.room) ui.roomId = drag.room.id; else ui.sel = { type: 'item', id: drag.it.id };
   }
   cast(e);
   if (!ray.ray.intersectPlane(plane, pt)) return;
-  [drag.it.x, drag.it.z] = M.place(proj, drag.it, pt.x + drag.dx, pt.z + drag.dz);
+  if (drag.room) drag.room.home = M.snapRoom(store.projects, drag.room, pt.x + drag.dx, pt.z + drag.dz);
+  else [drag.it.x, drag.it.z] = M.place(proj, drag.it, pt.x + drag.dx, pt.z + drag.dz);
   rebuild();
 });
 function up(e) {
@@ -558,8 +621,10 @@ function up(e) {
   if (was) { controls.enabled = true; if (was.moved) return refresh(); }
   if (gz) { gz = 0; return; } // 방금 화살표(gizmo)를 눌렀다
   if (!tap || viewing || start.open) return;
+  if (draft) return draftPoint(e);
   if (ui.pick) return pickAt(e);
   const h = hitTest(e);
+  if (house && h) ui.roomId = h.data.room;
   if (ui.mode === 'room') ui.sel = h ? { type: 'item', id: h.data.item } : null; else if (ui.mode === 'design') ui.partId = h?.data.part ?? null; // 가구 관리 화면은 미리보기만
   rebuild(); renderPanel();
 }
@@ -598,7 +663,7 @@ gizmo.addEventListener('mouseUp', () => { if (gz === 2) refresh(); });
 const WALLS = { N: '위쪽 벽', S: '아래쪽 벽', W: '왼쪽 벽', E: '오른쪽 벽' };
 const FACES = { N: '아래쪽으로', S: '위쪽으로', W: '오른쪽으로', E: '왼쪽으로' }; // 안쪽 벽의 면: 문이 열리는 쪽·창이 보는 쪽
 const wallName = (sg, s) => s.inner ? `안쪽 벽 ${proj.walls.findIndex(w => w.id === s.inner) + 1} · ${FACES[s.wall]}` : WALLS[s.wall] + (sg.filter(x => x.wall === s.wall && !x.inner).length > 1 ? ` · ${fmt(s.s0)}~${fmt(s.s1)}` : ''); // 같은 방향 둘레 벽이 여럿이면 구간을 붙인다
-const segOf = o => { const sg = M.segs(proj.room, proj.walls); return [sg, sg.findIndex(s => M.onSeg(s, o))]; };
+const segOf = (o, plan = proj) => { const sg = M.segs(plan.room, plan.walls); return [sg, sg.findIndex(s => M.onSeg(s, o))]; };
 const fld = (label, f, v, unit = 'mm', min = 0) => `<label class="fld"><span>${label}</span><input type="number" inputmode="numeric" data-f="${f}" value="${v}" min="${min}"><em>${unit}</em></label>`;
 const text = (label, f, v) => `<label class="fld"><span>${label}</span><input type="text" data-f="${f}" value="${esc(v)}" maxlength="60"></label>`;
 const sel = (label, f, v, opts) => `<label class="fld"><span>${label}</span><select data-f="${f}">${opts.map(([k, t]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
@@ -618,6 +683,115 @@ function filterQ() {
   body.querySelectorAll('[data-n]').forEach(el => { el.hidden = !el.dataset.n.includes(q); });
   body.querySelector('.empty').hidden = !!body.querySelector('[data-n]:not([hidden])');
   body.querySelectorAll('.grp').forEach(g => { g.hidden = !g.querySelector('[data-n]:not([hidden])'); }); // 비게 된 분류 소제목도 숨긴다
+}
+// 평면에서 모양·분할선을 미리 본다. [적용] 전에는 원본과 되돌리기 기록을 건드리지 않는다.
+function startDraft(kind) {
+  const p = houseRoom(), { w, d } = p.room;
+  if (kind === 'merge') {
+    const others = new Map();
+    for (const { a, b } of house.joins) {
+      const q = a.id === p.id ? b : b.id === p.id ? a : null;
+      if (q) others.set(q.id, q.name);
+    }
+    draft = { kind, options: [...others], target: others.keys().next().value };
+  } else if (kind === 'split') draft = { kind, dir: w >= d ? 'v' : 'h', at: Math.round(Math.max(w, d) / 2), name: p.name.slice(0, 58) + ' 2' };
+  else draft = { kind, add: 'no', x: Math.floor(w / 2), z: Math.floor(d / 2), w: Math.ceil(w / 2), d: Math.ceil(d / 2) };
+  ui.view = 'plan'; $('#pbody').scrollTop = 0;
+  previewDraft(true);
+}
+function closeDraft() { draft = null; rebuild(); fit(); renderPanel(); }
+function previewDraft(start = false) {
+  const p = houseRoom(), e = draft, source = { ...p, library: store.library, items: p.items.filter(it => M.defOf(store, it)) };
+  const other = store.projects.find(q => q.id === e.target);
+  const result = e.kind === 'merge' ? M.mergeRooms(source, other) : e.kind === 'split' ? M.splitRoom(source, e.dir, e.at, e.name) : M.reshapeRoom(source, e, e.add === 'yes');
+  e.projects = null;
+  e.error = typeof result === 'string' ? result : '';
+  if (!e.error) {
+    const next = store.projects.flatMap(q => q === p ? result : q === other ? [] : [q]);
+    if (e.kind === 'shape' && e.add === 'yes' && M.housePlan({ ...store, projects: next }).clash.has(p.id)) e.error = '다른 방과 겹칩니다. 영역을 줄이거나 방 병합을 사용하세요.';
+    else { e.projects = next; e.openWalls = M.editedWalls(store.openWalls, p, result, other); }
+  }
+  if (start) setView(); else rebuild();
+  renderPanel();
+}
+const DRAFT = new THREE.MeshBasicMaterial({ color: 0x247bde, transparent: true, opacity: .32, depthTest: false, depthWrite: false });
+function drawDraft() {
+  const p = houseRoom(), e = draft;
+  const boxes = e.kind === 'split' ? M.splitBand(p.room, e.dir, e.at)
+    : e.first ? [{ x: e.first.x - 50, z: e.first.z - 50, w: 100, d: 100 }] : [e];
+  DRAFT.color.setHex(e.error && !e.first ? 0xc42f2f : 0x247bde);
+  for (const r of boxes) {
+    if (!(r.w > 0 && r.d > 0)) continue;
+    const b = { x: p.home.x - house.x0 + r.x, z: p.home.z - house.z0 + r.z, w: r.w, d: r.d, y: 5, h: 1 };
+    const m = new THREE.Mesh(FLAT, DRAFT);
+    m.scale.set(b.w, 1, b.d); m.position.set(b.x + b.w / 2, b.y, b.z + b.d / 2); m.renderOrder = 10;
+    world.add(m, outline(b, e.error && !e.first ? L.bad : L.sel));
+  }
+}
+function draftPoint(e) {
+  if (draft.kind === 'merge') return;
+  cast(e); plane.constant = 0;
+  if (!ray.ray.intersectPlane(plane, pt)) return;
+  const p = houseRoom(), t = M.roomPoint(p.room, pt.x - p.home.x, pt.z - p.home.z);
+  if (draft.kind === 'split') draft.at = draft.dir === 'v' ? t.x : t.z;
+  else if (!draft.first) { draft.first = t; draft.projects = null; rebuild(); return renderPanel(); }
+  else {
+    const a = draft.first;
+    Object.assign(draft, { first: null, x: Math.min(a.x, t.x), z: Math.min(a.z, t.z), w: Math.abs(t.x - a.x), d: Math.abs(t.z - a.z) });
+  }
+  previewDraft();
+}
+function draftPanel() {
+  const p = houseRoom(), e = draft, v = e.dir === 'v';
+  const title = { shape: '모양 편집', merge: '방 병합', split: '방 분할' }[e.kind];
+  const fields = e.kind === 'merge' ? `${sel('함께 병합할 방', 'draft.target', e.target, e.options)}
+    <p class="hint">두 방을 ‘${esc(p.name)}’ 하나로 합칩니다. 선택한 방의 색과 더 높은 천장을 사용하고, 공유 벽과 그 위의 문·창문은 없앱니다.</p>`
+    : e.kind === 'split' ? `<div class="grid">${sel('나누는 방향', 'draft.dir', e.dir, [['v', '좌우로'], ['h', '위아래로']])}${fld(v ? '왼쪽에서 벽 중심까지' : '위에서 벽 중심까지', 'draft.at', e.at)}</div>
+      ${text(v ? '오른쪽 방 이름' : '아래쪽 방 이름', 'draft.name', e.name)}
+      <p class="hint">평면을 눌러 위치를 고르거나 거리를 입력하세요. 두께 ${M.WT}mm의 벽이 생깁니다. 기존 안쪽 벽의 중심에 맞추면 문도 그대로 이어집니다.</p>`
+    : `${sel('바닥 영역', 'draft.add', e.add, [['no', '영역 빼기'], ['yes', '영역 더하기']])}
+      <div class="grid">${fld('왼쪽에서', 'draft.x', e.x, 'mm', '')}${fld('위에서', 'draft.z', e.z, 'mm', '')}${fld('가로', 'draft.w', e.w, 'mm', 1)}${fld('세로', 'draft.d', e.d, 'mm', 1)}</div>
+      <p class="hint">평면에서 직사각형의 두 모서리를 대각선으로 찍거나 치수를 입력하세요. 모서리를 빼면 ㄱ자, 한쪽 벽 가운데를 빼면 ㄷ자가 됩니다.</p>`;
+  return `<div class="head"><h2>${title}</h2><small>${esc(p.name)} · ${fmt(p.room.w)} × ${fmt(p.room.d)} mm</small></div>
+    ${fields}${e.first ? '<p class="hint">반대편 모서리를 찍으세요.</p>' : e.error ? `<p class="hint bad" role="alert">${esc(e.error)}</p>` : ''}
+    <div class="row">${btn('적용', 'applyDraft', e.projects ? '' : 'disabled', 'pri')}${btn('취소', 'cancelDraft')}</div>`;
+}
+
+// 통로 격자는 기존 방 최대 크기(60m × 60m)의 칸 수 안에서만 만든다.
+const houseWalkable = () => !draft && !drag?.room && !house.clash.size && !house.joins.some(j => j.invalid) && house.room.w * house.room.d <= 60000 ** 2;
+function houseHud(walk) {
+  if (draft) return `<span class="chip pick">${draft.kind === 'split' ? '새 벽의 중심을 찍으세요' : draft.kind === 'merge' ? '병합 미리보기' : draft.first ? '반대편 모서리를 찍으세요' : '영역의 첫 모서리를 찍으세요'}</span> ${btn('취소', 'cancelDraft')}`;
+  if (!house) return `<h2>${esc(M.levelName(store))}</h2><p>이 층에 첫 방을 배치하세요.</p>${proj.home
+    ? btn('새 방 만들기', 'newProj', '', 'pri') : btn('지금 방부터 배치', 'houseAdd', `data-id="${esc(proj.id)}"`, 'pri')}`;
+  const { room, clash, joins } = house;
+  return `<span class="chip ok">${fmt(room.w)} × ${fmt(room.d)} mm</span> ${clash.size ? '<span class="chip bad">방 겹침</span>' : joins.some(j => j.invalid) ? '<span class="chip bad">문·창문 위치 확인</span>' : houseWalkable() ? walk : ''}`;
+}
+function housePanel() {
+  if (draft) return draftPanel();
+  const home = M.currentHouse(store), elsewhere = store.projects.filter(q => q.home && q.home.level !== home.level);
+  const p = houseRoom(), rooms = house?.rooms || [], available = store.projects.filter(q => !q.home);
+  const links = house?.joins.map((j, i) => {
+    if (p?.id !== j.a.id && p?.id !== j.b.id) return '';
+    const [other, side] = p.id === j.a.id ? [j.b, j.s] : [j.a, j.t];
+    const door = j.ops.find(o => o.type === 'door');
+    const status = j.open ? '개방됨' : j.invalid ? '문·창문 위치 확인' : door ? btn('연결문 편집', 'editDoor', `data-room="${esc(door.owner)}" data-id="${esc(door.source)}"`)
+      : M.connectingDoor(j, p) ? btn('연결문 추가', 'houseDoor', `data-i="${i}"`) : '문을 달 공간 부족';
+    return `<div class="join"><span>${WALLS[side.wall]} · ${esc(other.name)}<small>${fmt(j.s1 - j.s0)} mm</small></span>${status}${btn(j.open ? '벽 복원' : '벽 없애기', 'toggleWall', `data-i="${i}"`)}</div>`;
+  }).join('');
+  return `<div class="head"><h2>집 배치도</h2><small>방 ${rooms.length}개${house && !house.clash.size ? ' · 바닥 ' + rooms.reduce((v, r) => v + r.area, 0).toFixed(1) + ' m²' : ''}</small></div>
+    <div class="grid">${sel('집 선택', 'location.house', home.id, store.houses.map(h => [h.id, h.name]))}${sel('층 선택', 'location.floor', home.level, home.floors.map(f => [f.id, f.name]))}</div>
+    <div class="row">${btn('＋ 새 집', 'levelForm', 'data-v="house"')}${btn('＋ 층 추가', 'levelForm', 'data-v="floor"')}${btn('집·층 관리', 'levelForm')}</div>
+    ${house ? `<div class="list">${rooms.map(r => `<button data-a="housePick" data-id="${esc(r.id)}"${r.id === p?.id ? ' class="on"' : ''}><span>${esc(r.name)}</span>${house.clash.has(r.id) ? '<small class="bad">겹침</small>' : ''}<small>${r.area.toFixed(1)} m²</small></button>`).join('')}</div>` : ''}
+    ${p ? `<div class="row">${btn('모양 편집', 'editRoom', 'data-v="shape"')}${btn('방 분할', 'editRoom', 'data-v="split"')}${btn('방 병합', 'editRoom', 'data-v="merge"' + (links ? '' : ' disabled'))}</div>
+      <div class="grid">${fld('가로 위치', 'home.x', p.home.x, 'mm', '')}${fld('세로 위치', 'home.z', p.home.z, 'mm', '')}</div>
+      <p class="hint">평면에서 방을 끌면 벽 두께 ${M.WT}mm에 맞춰 붙습니다. 위치는 첫 방의 시작점을 기준으로 오른쪽과 아래가 +입니다.</p>
+      ${house.clash.has(p.id) ? '<p class="hint">방이 겹칩니다. 평면에서 방을 끌어 벽을 맞추세요.</p>' : links ? `<div>${links}</div><p class="hint">벽을 없애도 두 방은 따로 유지됩니다. 벽을 복원하면 문과 창문도 돌아옵니다. 새 연결문은 선택한 방에 달립니다.</p>` : rooms.length > 1 ? '<p class="hint">맞닿은 벽이 없습니다. 다른 방 가까이 끌어 보세요.</p>' : ''}
+      <div class="row">${btn('방 편집', 'houseEdit')}${btn('집에서 빼기', 'houseRemove', '', 'danger')}</div>` : ''}
+    <h3>${house ? '방 연결하기' : '먼저 배치할 방'}</h3>
+    ${(available.length || elsewhere.length) && p ? sel('선택한 방에 붙일 방향', 'ui.side', ui.side, [['E', '오른쪽 →'], ['S', '아래쪽 ↓'], ['W', '왼쪽 ←'], ['N', '위쪽 ↑']]) : ''}
+    ${available.length ? `<div class="list">${available.map(q => `<button data-a="houseAdd" data-id="${esc(q.id)}"><span>＋ ${esc(q.name)}</span><small>${fmt(q.room.w)} × ${fmt(q.room.d)}</small></button>`).join('')}</div>` : ''}
+    <div class="row">${btn('＋ 새 방 만들기', 'newProj')}${elsewhere.length ? btn('다른 집·층의 방 복사', 'copyRoomList') : ''}</div>
+    <p class="hint">방을 편집하면 집에도 반영됩니다. 집에서 뺀 방은 방 목록에 남습니다.</p>`;
 }
 function roomPanel() {
   const it = selItem(), o = selOpen(), bl = selBlock(), pc = selPiece(), wl = selWall(), { room } = proj;
@@ -747,7 +921,7 @@ function renderPanel() { // 다음 프레임에 그린다: Tab으로 옮겨 간 
     if (body.dataset.panel === 'add') catalogTop = body.scrollTop;
     const top = panel === body.dataset.panel ? body.scrollTop : panel === 'add' ? catalogTop : 0;
     body.dataset.panel = panel;
-    body.innerHTML = { room: roomPanel, lib: libPanel, design: designPanel }[ui.mode]();
+    body.innerHTML = { room: roomPanel, house: housePanel, lib: libPanel, design: designPanel }[ui.mode]();
     thumbnails.disconnect();
     body.querySelectorAll('.card > button:first-child:not([data-v=custom])').forEach(el => thumbnails.observe(el));
     filterQ(); body.scrollTop = top;
@@ -758,13 +932,16 @@ function renderPanel() { // 다음 프레임에 그린다: Tab으로 옮겨 간 
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
     });
     $('[data-a=undo]').disabled = !hist.undo.length; $('[data-a=redo]').disabled = !hist.redo.length;
-    document.title = `${proj.name} — FunModel`; $('#pname').textContent = proj.name;
+    $('[data-a=exports]').disabled = !!draft;
+    const title = isHouse() ? M.levelName(store) : proj.name;
+    document.title = `${title} — FunModel`; $('#pname').textContent = title;
   });
 }
 
 /* ---------- 동작 ---------- */
 const SET = { // data-f="범위.키" 입력이 바뀌면 호출 (v: 숫자로 읽히면 숫자, raw: 원문)
   proj: (k, v, raw) => { proj.name = raw; },
+  home: (k, v) => { const p = houseRoom(); p.home = M.housePosition({ ...p.home, [k]: v }); },
   room: (k, v) => { proj.room[k] = v; },
   open: (k, v) => { const o = selOpen(), s = k === 'wall' && M.segs(proj.room, proj.walls)[v]; if (s) Object.assign(o, { wall: s.wall, at: s.at, pos: Math.max(s.s0, Math.min(o.pos, s.s1 - o.w)) }); else o[k] = v; }, // 벽: segs 순번. pos를 그 구간으로 옮겨야 같은 줄의 다른 구간으로 돌아가지 않는다
   block: (k, v) => { selBlock()[k] = v; },
@@ -778,9 +955,24 @@ const SET = { // data-f="범위.키" 입력이 바뀌면 호출 (v: 숫자로 �
 };
 function apply(f, raw) {
   const [s, k] = f.split('.');
+  if (s === 'location') {
+    const level = k === 'house' ? store.houses.find(h => h.id === raw).level : raw;
+    M.selectLevel(store, level); hist.undo = []; hist.redo = [];
+    setLevelRoom(); refresh(); fit(); return;
+  }
+  if (s === 'draft') {
+    const { room } = houseRoom();
+    draft[k] = ['add', 'dir', 'name', 'target'].includes(k) ? raw : Math.round(+raw);
+    draft.first = null;
+    if (k === 'dir') draft.at = Math.round((raw === 'v' ? room.w : room.d) / 2);
+    if (k === 'add') Object.assign(draft, raw === 'yes' ? { x: room.w, z: 0 } : { x: room.w - draft.w, z: room.d - draft.d });
+    return previewDraft(k === 'add');
+  }
+  if (s === 'ui' && k === 'side') { ui.side = raw; return; }
   if (s === 'ui') { ui[k] = raw; ui.partId = null; fit(); rebuild(); return renderPanel(); }
   if (s === 'cut') { store.cut = M.cutOpts({ ...store.cut, [k]: raw }); save(); return renderPanel(); } // 공구 설정: 되돌리기 대상이 아니다
   commit(() => SET[s](k, raw.trim() !== '' && isFinite(raw) ? +raw : raw, raw));
+  if (s === 'home') fit();
 }
 function addItem(base) { // base가 함수면 commit 안에서 부른다(규격 가구를 목록에 넣는 것까지 되돌리기 한 번에)
   commit(() => {
@@ -790,12 +982,49 @@ function addItem(base) { // base가 함수면 commit 안에서 부른다(규격 
     proj.items.push(it); ui.sel = { type: 'item', id: it.id };
   });
 }
+function setLevelRoom() {
+  const p = store.projects.find(q => q.home?.level === M.currentLevel(store));
+  ui.roomId = p?.id; $('#pbody').scrollTop = 0;
+  proj = p || store.projects.find(q => !q.home) || proj;
+  proj.library = store.library; store.cur = proj.id;
+}
+function levelForm(kind) {
+  const h = M.currentHouse(store), f = h.floors.find(q => q.id === h.level), addHouse = kind === 'house';
+  const input = (key, label, value) => `<label class="fld"><span>${label}</span><input name="${key}" maxlength="60" required value="${esc(value)}"></label>`;
+  menu.innerHTML = `<form>${menuTitle(!kind ? '집·층 관리' : addHouse ? '새 집 만들기' : '층 추가')}
+    ${kind !== 'floor' ? input('house', '집 이름', kind ? M.uniqueName(store.houses, '집 ' + (store.houses.length + 1)) : h.name) : ''}
+    ${!addHouse ? input('floor', '층 이름', kind ? M.uniqueName(h.floors, (h.floors.length + 1) + '층') : f.name) : ''}
+    <p class="hint">${!kind ? '집이나 층을 삭제해도 방은 목록에 남습니다.' : addHouse ? '빈 1층에서 시작합니다.' : esc(h.name) + '에 새 층을 만듭니다.'}</p>
+    <div class="row"><button class="btn pri">${kind ? '만들기' : '저장'}</button><button type="button" class="btn" data-a="close">취소</button></div>
+    ${kind ? '' : `<div class="row">${btn('층 삭제', 'deleteLevel', 'type="button" data-v="floor"' + (h.floors.length === 1 ? ' disabled' : ''), 'danger')}${btn('집 삭제', 'deleteLevel', 'type="button" data-v="house"' + (store.houses.length === 1 ? ' disabled' : ''), 'danger')}</div>`}
+  </form>`;
+  const form = menu.querySelector('form');
+  form.onsubmit = e => {
+    e.preventDefault();
+    for (const field of form.querySelectorAll('input')) {
+      const list = field.name === 'house' ? store.houses : h.floors, current = field.name === 'house' ? h : f;
+      const name = field.value.trim();
+      if (!name || list.some(q => (kind || q !== current) && q.name === name)) {
+        field.setCustomValidity(!name ? '이름을 입력하세요.' : '이미 사용 중인 이름입니다.');
+        field.oninput = () => field.setCustomValidity(''); field.reportValidity(); return;
+      }
+    }
+    menu.close();
+    commit(() => {
+      if (kind) { M.addLevel(store, addHouse, form.querySelector('input').value.trim()); setLevelRoom(); }
+      else { h.name = form.elements.house.value.trim(); f.name = form.elements.floor.value.trim(); }
+    });
+    if (kind) fit();
+  };
+  menu.showModal(); form.querySelector('input').select();
+}
 function openProject(p) {
   proj = p; hist.undo = []; hist.redo = [];
+  if (p.home) M.selectLevel(store, p.home.level);
   setProj(M.sanitize({ ...p, library: store.library })); // 공용 가구 목록을 붙인다. 그 사이 지워진 가구는 이 방에서도 빠진다
   go('room', null); save();
 }
-function addProject(p) { M.adopt(store.library, p); p.id = M.uid(); store.projects.push(p); openProject(p); } // 받은 방 하나(파일·공유 링크)를 내 방으로
+function addProject(p) { delete p.home; M.adopt(store.library, p); p.id = M.uid(); store.projects.push(p); openProject(p); } // 받은 방 하나(파일·공유 링크)를 내 방으로
 function endView() { viewing = null; document.body.classList.remove('viewing'); history.replaceState(null, '', location.pathname + location.search); } // 해시를 지운다(location.hash를 바꾸면 hashchange로 새로 고침된다)
 function download(name, data, type) {
   const a = document.createElement('a');
@@ -803,20 +1032,20 @@ function download(name, data, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function planPNG() { // 평면도 SVG(인쇄와 같은 그림)를 가로 1600px 그림으로. width·height가 없는 SVG는 Firefox가 캔버스에 그리지 않는다
-  const s = M.planSVG(proj), W = 1600, [, , w, h] = s.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number), H = Math.round(W * h / w), img = new Image();
-  img.onload = () => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').drawImage(img, 0, 0, W, H); cv.toBlob(b => download(proj.name + '.png', b)); };
+  const plan = house || proj, s = M.planSVG(plan), W = 1600, [, , w, h] = s.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number), H = Math.round(W * h / w), img = new Image();
+  img.onload = () => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').drawImage(img, 0, 0, W, H); cv.toBlob(b => download(plan.name + '.png', b)); };
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.replace('<svg ', `<svg width="${W}" height="${H}" `));
 }
 function shot() { // 지금 화면(3D·평면)을 PNG 파일로. 선택 표시를 빼고 그린 직후 같은 작업 안에서 읽는다(preserveDrawingBuffer 꺼짐). #labels(DOM 이름표)는 안 찍힌다
-  const was = ui.sel; ui.sel = null; rebuild(); renderer.setClearAlpha(1); render();
+  const was = ui.sel; ui.sel = null; rebuild(true); renderer.setClearAlpha(1); render();
   const bin = atob(canvas.toDataURL('image/png').split(',')[1]);
   renderer.setClearAlpha(0); ui.sel = was; rebuild();
   return new File([Uint8Array.from(bin, ch => ch.charCodeAt(0))], 'FunModel.png', { type: 'image/png' });
 }
 let link; // 공유 링크: 내보내기 대화상자를 열 때 미리 만든다(압축이 비동기라. 클립보드는 누른 그 자리에서 써야 Safari가 받는다). undefined = 만드는 중, null = 못 만듦
 
-const menu = $('#menu'), designDef = () => (ui.mode !== 'room' ? curDef() : undefined);
-const menuTitle = title => `<div class="head"><h2 id="menu-title">${esc(title)}</h2><button class="ib x" data-a="close" aria-label="닫기">${icon('close')}</button></div>`;
+const menu = $('#menu'), designDef = () => (ui.mode !== 'room' && !isHouse() ? curDef() : undefined);
+const menuTitle = title => `<div class="head"><h2 id="menu-title">${esc(title)}</h2><button type="button" class="ib x" data-a="close" aria-label="닫기">${icon('close')}</button></div>`;
 const productionAction = fn => () => {
   const d = designDef(), issue = M.productionIssue(d);
   if (issue) return toast(issue);
@@ -824,15 +1053,58 @@ const productionAction = fn => () => {
 };
 let exportCopies = []; // 대화상자를 열 때 본 사본. 열어 둔 동안 다른 탭이 더 편집할 수 있다
 const ACT = {
-  mode: d => go(d.v, d.id),
-  view: d => { ui.view = d.v; setView(); renderPanel(); },
+  mode: d => isHouse() && d.v === 'room' && houseRoom() ? openProject(houseRoom()) : go(d.v, d.id),
+  view: d => { if (draft && d.v !== 'plan') draft = null; ui.view = d.v; setView(); renderPanel(); },
   tab: d => { ui[d.k] = d.v; renderPanel(); },
   walk: () => { ui.walk = !ui.walk; rebuild(); }, // 화면 상태만(commit 아님): 공유받은 방 보기에서도 된다
   fit, zoom: d => zoom(d.v === 'in' ? 1.2 : 1 / 1.2), undo: () => travel(hist.undo, hist.redo), redo: () => travel(hist.redo, hist.undo),
   fold: () => { $('#grab').setAttribute('aria-expanded', !document.body.classList.toggle('folded')); fit(); },
   set: d => apply(d.f, d.v),
-  desel: () => { ui.sel = null; ui.partId = null; ui.pick = null; rebuild(); renderPanel(); }, // 밑그림 점 찍기 [취소]·Esc도 여기
+  desel: () => { if (draft) return closeDraft(); ui.sel = null; ui.partId = null; ui.pick = null; rebuild(); renderPanel(); }, // 밑그림 점 찍기 [취소]·Esc도 여기
   pick: d => { ui.sel = { type: d.t, id: d.id }; rebuild(); renderPanel(); }, // t: open | block | part(방 조각) | wall(안쪽 벽)
+  // 집
+  levelForm: d => levelForm(d.v),
+  deleteLevel: d => {
+    const all = d.v === 'house', name = all ? M.currentHouse(store).name : M.levelName(store);
+    if (!confirm(`‘${name}’${all ? '의 모든 층' : ''}을 삭제할까요? 방은 목록에 남고 배치와 공유 벽 설정은 사라집니다.`)) return;
+    commit(() => { M.removeLevel(store, all); setLevelRoom(); }); fit();
+  },
+  copyRoomList: () => {
+    const rooms = store.projects.filter(q => q.home && q.home.level !== M.currentLevel(store));
+    menu.innerHTML = `<div>${menuTitle('다른 집·층의 방 복사')}<p class="hint">원래 방을 유지하고 이 층에 복사본을 배치합니다.</p>
+      <div class="list">${rooms.map(p => `<button data-a="houseAdd" data-id="${esc(p.id)}"><span>${esc(p.name)}</span><small>${esc(M.levelName(store, p.home.level))}</small></button>`).join('')}</div></div>`;
+    menu.showModal();
+  },
+  editRoom: d => startDraft(d.v),
+  cancelDraft: closeDraft,
+  applyDraft: () => {
+    if (!draft?.projects || draft.first) return;
+    commit(() => {
+      store.projects = draft.projects; store.openWalls = draft.openWalls; draft = null;
+      proj = houseRoom(); store.cur = proj.id;
+    });
+    fit(); $('#pbody').scrollTop = 0;
+  },
+  housePick: d => { ui.roomId = d.id; rebuild(); renderPanel(); },
+  houseAdd: d => {
+    const source = store.projects.find(q => q.id === d.id);
+    commit(() => {
+      const p = M.placeRoom(store, source, houseRoom(), ui.side);
+      ui.roomId = p.id; proj = p; store.cur = p.id;
+    });
+    fit(); $('#pbody').scrollTop = 0;
+  },
+  houseRemove: () => { commit(() => { delete houseRoom().home; }); fit(); },
+  houseEdit: () => { ui.tab = 'room'; openProject(houseRoom()); },
+  toggleWall: d => commit(() => { M.updateLevelWalls(store, house, house.joins[d.i]); }),
+  editDoor: d => {
+    ui.tab = 'open'; openProject(store.projects.find(p => p.id === d.room));
+    ACT.pick({ t: 'open', id: d.id });
+  },
+  houseDoor: d => {
+    const p = houseRoom(), o = M.connectingDoor(house.joins[d.i], p);
+    if (o) commit(() => p.openings.push(M.fixOpening(p.room, o, p.walls)));
+  },
   // 방
   add: d => addItem({ def: d.id, x: 0, z: 0, rot: 0 }),
   addCat: d => addItem(() => ({ def: M.useDef(proj.library, CATALOG[d.i]).id, x: 0, z: 0, rot: 0 })), // 규격 가구: 공용 목록에 넣고(있으면 그것) 놓는다
@@ -872,13 +1144,14 @@ const ACT = {
     menu.innerHTML = `<div>${menuTitle('사용 방법')}
       <h3>화면 조작</h3><p class="hint">3D에서 빈 곳을 끌면 방이 돌아갑니다. 평면에서는 끌어서 이동합니다. 두 손가락을 벌리거나 마우스 휠을 돌리면 확대·축소됩니다. 화면 맞춤으로 처음 시점에 돌아갈 수 있습니다.</p>
       <h3>가구 배치</h3><p class="hint">가구 카드를 누르면 빈자리에 놓입니다. 터치할 때는 먼저 가구를 선택한 뒤 끌어 주세요. 마우스로는 바로 끌 수 있습니다.</p>
+      <h3>집 배치도</h3><p class="hint">집 탭에서 집과 층을 선택하고 방을 연결하세요. 방을 고르면 모양을 바꾸거나 방을 나누고 합칠 수 있습니다. 두 방을 따로 유지하면서 연결하려면 맞닿은 벽에서 벽 없애기를 누르세요.</p>
       <h3>키보드 단축키</h3><p class="hint">방향키로 10 mm씩, Shift와 함께 누르면 100 mm씩 이동합니다. R로 90° 회전하고, Esc로 선택을 해제합니다. Delete로 선택한 가구를 삭제합니다.</p>
       <h3>저장과 백업</h3><p class="hint">설계는 이 브라우저에 자동으로 저장됩니다. 다른 기기로 옮기려면 내보내기에서 전체 백업 파일을 저장하세요.</p></div>`;
     menu.showModal();
   },
   rooms: () => {
-    menu.innerHTML = `<div>${menuTitle('방 목록')}<div class="list">${store.projects.map(p => `<button data-a="proj" data-id="${esc(p.id)}"${p === proj ? ' class="on"' : ''}><span>${esc(p.name)}</span><small>${fmt(p.room.w)} × ${fmt(p.room.d)}</small></button>`).join('')}</div>
-      <div class="row">${btn('＋ 새 방', 'newProj', '', 'pri')}${btn('이 방 복제', 'dupProj')}${btn('이 방 삭제', 'delProj', '', 'danger')}</div></div>`;
+    menu.innerHTML = `<div>${menuTitle('방 목록')}<div class="list">${store.projects.map(p => `<button data-a="proj" data-id="${esc(p.id)}"${p === proj ? ' class="on"' : ''}><span>${esc(p.name)}</span><small>${p.home ? esc(M.levelName(store, p.home.level)) : fmt(p.room.w) + ' × ' + fmt(p.room.d)}</small></button>`).join('')}</div>
+      <div class="row">${btn('＋ 새 방', 'newProj', '', 'pri')}${isHouse() ? '' : btn('이 방 복제', 'dupProj') + btn('이 방 삭제', 'delProj', '', 'danger')}</div></div>`;
     menu.showModal();
   },
   exports: async () => {
@@ -889,21 +1162,25 @@ const ACT = {
       const s = JSON.parse(c.raw), name = (s.projects.find(p => p.id === s.cur) || s.projects[0]).name;
       return `<div class="row">${btn('충돌 사본 저장 · ' + esc(name), 'copyFile', `data-id="${esc(c.writer)}"`)}${btn('사본 삭제', 'delCopy', `data-id="${esc(c.writer)}"`)}</div>`;
     }).join('');
-    if (!d) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${location.origin}${location.pathname}#room=${s}`; }); }
-    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (d ? d.name : '방 전체'))}<div class="row">${btn('SketchUp용 3D (.dae)', 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
+    if (!d && !isHouse()) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${location.origin}${location.pathname}#room=${s}`; }); }
+    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn('SketchUp용 3D (.dae)', 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
       : btn('평면도 (.png)', 'png') + btn('평면도 인쇄·PDF', 'print') + btn('화면 이미지 (.png)', 'shot') + (navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
       ${issue ? productionWarning(issue) + '<p class="hint">설계 화면의 치수 탭에서 수정하면 재단 목록을 저장할 수 있습니다.</p>' : ''}
-      ${d ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>
+      ${isHouse() ? '<p class="hint">평면도와 3D는 선택한 층을 저장합니다. 전체 백업에는 모든 집과 층이 포함됩니다.</p>' : d ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>
       <h3>공유</h3><div class="row">${btn('공유 링크 복사', 'share', '', 'pri')}</div><p class="hint">링크에 방 내용이 그대로 들어 있습니다(서버에 올라가지 않음). 고친 뒤에는 링크를 다시 만드세요.</p>`}
-      <h3>백업</h3><div class="row">${btn('이 방만 저장 (.json)', 'json')}${btn('전체 백업 (.json)', 'backup')}${btn('파일에서 불러오기', 'import')}</div>
+      <h3>백업</h3><div class="row">${isHouse() ? '' : btn('이 방만 저장 (.json)', 'json')}${btn('전체 백업 (.json)', 'backup')}${btn('파일에서 불러오기', 'import')}</div>
       ${recovery && '<h3>탭 편집 복구</h3><p class="hint">충돌 사본을 파일로 저장한 뒤 새로 고침하세요. 최신 방이 열리면 파일에서 불러오기로 두 편집을 합칠 수 있습니다.</p>' + recovery}
-      <p class="hint">이 방만 저장하면 그 방과 가구 목록이, 전체 백업에는 모든 방이 들어갑니다. 전체 백업을 불러오면 지우지 않고 없는 방만 더합니다.</p>
+      <p class="hint">전체 백업을 불러오면 기존 데이터를 유지하면서 집과 층, 방, 가구를 추가합니다.</p>
       <a class="hint" href="https://github.com/nangchang/FunModel/issues" target="_blank" rel="noopener">의견·오류 알리기</a></div>`;
     menu.showModal();
   },
   proj: d => openProject(store.projects.find(p => p.id === d.id)),
-  newProj: () => { const p = M.newProject(`방 ${store.projects.length + 1}`, false, store.library); store.projects.push(p); openProject(p); },
-  dupProj: () => { const p = M.sanitize({ ...JSON.parse(JSON.stringify(proj)), id: M.uid(), name: proj.name + ' 복사' }); store.projects.push(p); openProject(p); },
+  newProj: () => {
+    const p = M.newProject(`방 ${store.projects.length + 1}`, false, store.library);
+    if (isHouse()) { ui.tab = 'room'; toast('방 이름과 치수를 정한 뒤 집 탭에서 연결하세요'); }
+    store.projects.push(p); openProject(p);
+  },
+  dupProj: () => { const p = M.sanitize({ ...JSON.parse(JSON.stringify(proj)), home: undefined, id: M.uid(), name: proj.name + ' 복사' }); store.projects.push(p); openProject(p); },
   delProj: () => { // 바로 지우고 알림에서 되돌린다. 지운 방은 알림이 떠 있는 동안 메모리에만 있다
     const gone = proj, i = store.projects.indexOf(gone), auto = store.projects.length === 1 && M.newProject('방 1', false, store.library);
     const roomData = p => JSON.stringify({ ...p, library: undefined }), original = auto && roomData(auto);
@@ -921,14 +1198,14 @@ const ACT = {
     Object.assign(p.room, { w: v('w'), d: v('d'), h: v('h') }); store.projects = [p]; start.close(); openProject(p);
     toast('벽·문·기둥 탭에서 문과 창을 넣어 보세요');
   },
-  dae: () => { const d = designDef(); download((d || proj).name + '.dae', M.toDAE(M.exportNodes(proj, d)), 'model/vnd.collada+xml'); },
+  dae: () => { const d = designDef(); download((d || house || proj).name + '.dae', M.toDAE(M.exportNodes(house || proj, d)), 'model/vnd.collada+xml'); },
   csv: productionAction(d => { const parts = M.partsOf(d); download(d.name + ' 재단목록.csv', '﻿' + M.cutCSV(M.cutList(parts).rows, M.buyList(parts, d)), 'text/csv'); }), // BOM: 엑셀 한글
   nestSvg: productionAction(d => download(d.name + ' 판재배치.svg', M.nestSVG(M.nest(M.cutList(M.partsOf(d)).rows, store.cut), store.cut), 'image/svg+xml')),
   svg: () => { const d = curDef(); download(d.name + ' 도면.svg', M.drawingSVG(d), 'image/svg+xml'); },
   png: planPNG,
-  print: () => { $('#print').innerHTML = M.planSVG(proj); window.print(); }, // 인쇄 화면에는 #print만 보인다(style.css). 끝나면 afterprint에서 비운다
-  shot: () => download(proj.name + ' 화면.png', shot()),
-  shotShare: () => navigator.share({ files: [shot()], title: proj.name }).catch(e => { if (e.name !== 'AbortError') toast('공유하지 못했습니다'); }), // 취소는 조용히
+  print: () => { $('#print').innerHTML = M.planSVG(house || proj); window.print(); }, // 인쇄 화면에는 #print만 보인다(style.css). 끝나면 afterprint에서 비운다
+  shot: () => download((house || proj).name + ' 화면.png', shot()),
+  shotShare: () => navigator.share({ files: [shot()], title: (house || proj).name }).catch(e => { if (e.name !== 'AbortError') toast('공유하지 못했습니다'); }), // 취소는 조용히
   share: () => {
     if (link === undefined) return toast('링크를 만드는 중입니다. 다시 눌러 주세요');
     if (!link) return toast('이 브라우저에서는 공유 링크를 만들 수 없습니다');
@@ -939,7 +1216,7 @@ const ACT = {
   // 공유받은 방(읽기 전용) 막대
   copyShared: () => { const p = viewing; endView(); if (fresh) { store.projects = []; fresh = false; } addProject(p); toast(`"${p.name}" 방을 내 방으로 복사했습니다`); }, // 저장본이 없던 사람은 예시 방 대신 받은 방만
   closeShared: () => { endView(); openProject(store.projects.find(p => p.id === store.cur) || store.projects[0]); if (fresh) { start.show(); setView(); } },
-  json: () => download(proj.name + '.json', JSON.stringify({ v: M.VER, ...proj }, null, 1), 'application/json'),
+  json: () => download(proj.name + '.json', JSON.stringify({ v: M.VER, ...proj, home: undefined }, null, 1), 'application/json'),
   backup: () => download(`FunModel 전체 백업 ${new Date().toLocaleDateString('sv')}.json`, locked ? localStorage.getItem(KEY) : M.dumpStore(store), 'application/json'), // sv = 지역 날짜 YYYY-MM-DD. 저장본과 같은 내용(잠겼으면 화면의 예시가 아니라 저장본 원문)
   lib: () => download('가구 목록.json', JSON.stringify({ v: M.VER, library: proj.library }, null, 1), 'application/json'), // 방 없이 가구만
   copyFile: d => { const c = exportCopies.find(c => c.writer === d.id); if (c) download('FunModel 충돌 사본.json', c.raw, 'application/json'); },
@@ -977,12 +1254,19 @@ $('#file').addEventListener('change', async e => {
     }
   } catch { /* 아래에서 알림 */ }
   if (all) { // 지우지 않고 더한다. 되돌리기 기록은 비운다(지난 기록으로 돌아가면 새로 합친 가구가 공용 목록에서 빠진다)
-    const n = M.mergeStore(store, all);
-    openProject(proj);
-    return toast(n ? `방 ${n}개를 불러왔습니다` : '새로 더할 방이 없습니다');
+    const count = () => store.houses.reduce((n, h) => n + h.floors.length, 0);
+    const before = store.openWalls?.length || 0, homes = store.houses.length, levels = count();
+    const n = M.mergeStore(store, all), opened = (store.openWalls?.length || 0) - before;
+    if (isHouse()) {
+      if (store.houses.length > homes) store.houseId = store.houses.find(h => h.id === all.houseId)?.id || store.houses[homes].id;
+      hist.undo = []; hist.redo = []; setLevelRoom(); refresh(); fit();
+    } else openProject(proj);
+    const added = [store.houses.length > homes && `집 ${store.houses.length - homes}개`, count() > levels && `층 ${count() - levels}개`, n && `방 ${n}개`, opened && `개방한 구간 ${opened}곳`].filter(Boolean);
+    return toast(added.length ? added.join(' · ') + (opened ? '을' : '를') + ' 불러왔습니다' : '새로 더할 방이 없습니다');
   }
   if (!p) return toast('읽을 수 없는 파일입니다');
   if (lib) { // 가구만 든 파일: 방은 만들지 않고 공용 목록에 없는 가구만 더한다(되돌리기 가능)
+    if (isHouse()) go('lib');
     const n = proj.library.length;
     commit(() => M.adopt(proj.library, p));
     return toast(proj.library.length > n ? `가구 ${proj.library.length - n}개를 불러왔습니다` : '새로 더할 가구가 없습니다');

@@ -786,3 +786,19 @@ test('통로 보기: 켜면 HUD에 결과, 문 앞을 가구로 막으면 닿지
   await expect(chip).toHaveCount(0);
   await expect(btn).not.toHaveClass(/on/);
 });
+
+test('집: 다른 방에서 설계를 지운 가구가 남은 방을 배치한 뒤 가구 탭을 거쳐 배치 화면으로 돌아온다', async ({ page }) => {
+  await example(page);
+  await page.locator('[data-a=rooms]').click();
+  await page.locator('#menu [data-a=newProj]').click();
+  await page.locator('[data-a=mode][data-v=lib]').click();
+  await page.locator('#pbody [data-f="ui.defId"]', { hasText: '놓임' }).first().click();
+  await page.locator('#pbody [data-a=delDef]').click(); // 예시 방의 가구는 그 방을 다시 열 때까지 남는다
+  await page.locator('[data-a=mode][data-v=house]').click();
+  await page.locator('#hud [data-a=houseAdd]').click();
+  await page.locator('#pbody [data-a=houseAdd]', { hasText: '침실 예시' }).click();
+  expect(await page.evaluate(() => app.store.projects.map(p => p.name + (p.home ? ' ' + p.home.x : '')))).toEqual(['침실 예시 4300', '방 2 0']);
+  await page.locator('[data-a=mode][data-v=lib]').click();
+  await page.locator('[data-a=mode][data-v=room]').click();
+  expect(await page.evaluate(() => [app.proj.name, app.proj.items.length > 0, app.proj.items.every(i => app.M.defOf(app.proj, i))])).toEqual(['침실 예시', true, true]);
+});

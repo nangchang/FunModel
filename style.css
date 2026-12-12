@@ -231,7 +231,7 @@ dialog::backdrop { background: rgb(22 25 46 / .32); backdrop-filter: blur(4px); 
 #menu .hint + h3 { padding-top: 14px; border-top: 1px solid var(--line); }
 
 /* 첫 화면: 예시를 가리지 않고 옆(휴대폰은 아래)에 치수 입력 */
-#start { position: static; grid-row: 3; margin: 0; width: 100%; max-width: none; max-height: 56dvh; padding: 22px 22px max(22px, env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; }
+#start { position: static; grid-row: 3; margin: 0; width: 100%; max-width: none; max-height: 56dvh; overflow: auto; padding: 22px 22px max(22px, env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; }
 .intro > svg { color: var(--accent); width: 46px; float: left; margin-right: 14px; }
 .intro h2 { font-size: 22px; letter-spacing: -.045em; outline: none; }
 .intro p { color: var(--muted); font-size: 13px; word-break: keep-all; }

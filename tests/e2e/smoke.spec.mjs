@@ -24,6 +24,19 @@ test('첫 화면: 치수를 넣고 시작하면 그 치수의 내 방이 저장�
   await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.projects?.[0]?.name, KEY)).toBe('내 방');
 });
 
+for (const [width, height] of [[900, 520], [360, 320]]) {
+  test(`첫 화면: 낮은 창(${width}×${height})에서 시작 버튼까지 스크롤할 수 있다`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const start = page.locator('#start');
+    await start.hover({ position: { x: 12, y: 40 } });
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => start.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await expect(start.locator('[data-a=start]')).toBeInViewport({ ratio: 1 });
+    await expect(start.getByRole('button', { name: '예시 방 둘러보기' })).toBeInViewport({ ratio: 1 });
+  });
+}
+
 test('첫 화면: 예시 방 둘러보기는 예시를 남기고, 고르기 전 pagehide에는 저장하지 않는다', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('#start')).toBeVisible();

@@ -634,7 +634,7 @@ test('설계 화면: 치수를 바꾸면 가구 크기가 바뀌고 재단 목�
   await expect(page.locator('#pbody table.cut tr').nth(1)).toBeVisible(); // 머리줄 + 부품 줄
 });
 
-test('내 부품: 고른 부품을 저장해 어느 가구에서나 꺼내 쓰고, 지웠다가 되살린다', async ({ page }) => {
+test('내 부품: 가구에서 고른 판재를 저장해 어느 가구에서나 꺼내 쓴다', async ({ page }) => {
   await example(page);
   await page.locator('header [data-a=mode][data-v=design]').click();
   const panel = page.locator('#pbody'), saveBtn = panel.locator('[data-a=saveKit]'), row = name => panel.locator(`[data-a=pickPart]:has(span:text-is("${name}"))`);
@@ -644,7 +644,7 @@ test('내 부품: 고른 부품을 저장해 어느 가구에서나 꺼내 쓰�
   await expect(saveBtn).toHaveText('이 가구를 내 부품에 저장'); // 고르지 않으면 가구 전체
   await row('서랍 앞판 1').click();
   await row('손잡이 1').click({ modifiers: ['Shift'] });
-  await expect(saveBtn).toHaveText('고른 부품 2개를 내 부품에 저장');
+  await expect(saveBtn).toHaveText('고른 판재 2개를 내 부품에 저장');
   await saveBtn.click();
   const menu = page.locator('#menu');
   await menu.locator('[name=kit]').fill('서랍 앞판');
@@ -652,15 +652,15 @@ test('내 부품: 고른 부품을 저장해 어느 가구에서나 꺼내 쓰�
   await expect(page.locator('#toast')).toContainText('내 부품에 저장했습니다');
   expect(await page.evaluate(() => app.store.kits.map(k => [k.name, k.parts.map(p => [p.name, p.x, p.y, p.z])]))).toEqual([['서랍 앞판', [['서랍 앞판 1', 0, 0, 0], ['손잡이 1', 367, 109, 18]]]]);
 
-  // 치수로 만든 가구에도 바로 넣는다: 부품 직접 편집으로 바뀌고, 넣은 묶음이 통째로 골라진다. 되돌리기 한 번에 치수 가구로
+  // 치수로 만든 가구에도 바로 넣는다: 직접 편집으로 바뀌고, 넣은 묶음이 통째로 골라진다. 되돌리기 한 번에 치수 가구로
   const def = () => page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId), ps = app.M.partsOf(d), on = ps.filter(p => app.ui.partIds.includes(p.id)); return [d.kind, ps.length, on.length, new Set(on.map(p => p.g)).size]; });
   await panel.locator('[data-a=useKit]').click();
   await expect.poll(def).toEqual(['custom', 36, 2, 1]);
-  await expect(panel.locator('h3').first()).toHaveText('부품 2개 선택');
+  await expect(panel.locator('h3', { hasText: '선택' })).toHaveText('판재 2개 선택');
   await page.locator('header [data-a=undo]').click();
   await expect.poll(def).toEqual(['drawers', 34, 0, 0]);
   await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
-  await panel.locator('[data-a=addPart]').click(); // 새 부품도 같은 길로 들어간다
+  await panel.locator('[data-a=addPart]').click(); // 새 판재도 같은 길로 들어간다
   await expect.poll(def).toEqual(['custom', 35, 1, 1]);
   await page.locator('header [data-a=undo]').click();
   await expect.poll(def).toEqual(['drawers', 34, 0, 0]);
@@ -677,11 +677,50 @@ test('내 부품: 고른 부품을 저장해 어느 가구에서나 꺼내 쓰�
   await panel.locator('[data-a=newDefUI]').click(); // 새 가구를 내 부품으로 시작한다
   await panel.locator('[data-a=newDef][data-kit]').click();
   expect(await page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId); return [d.name, d.parts.map(p => [p.name, p.y, 'g' in p])]; })).toEqual(['서랍 앞판', [['서랍 앞판 1', 0, false], ['손잡이 1', 109, false]]]);
+});
 
-  await panel.locator('[data-a=delKit]').click();
-  await expect(panel.locator('[data-a=useKit]')).toHaveCount(0);
-  await page.locator('#toast button').click(); // [되돌리기]
-  await expect(panel.locator('[data-a=useKit]')).toHaveCount(1);
+test('부품 단계: 판재로 부품을 따로 만들어 고치고 가구에 넣는다', async ({ page }) => {
+  await example(page);
+  const panel = page.locator('#pbody'), menu = page.locator('#menu'), undo = page.locator('header [data-a=undo]');
+  const kits = () => page.evaluate(() => app.store.kits.map(k => [k.name, k.parts.map(p => p.y)]));
+  const def = () => page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId), on = app.M.partsOf(d).filter(p => app.ui.partIds.includes(p.id)); return [app.ui.mode, d.name, d.kind, on.length, new Set(on.map(p => p.g)).size]; });
+  await page.locator('header [data-a=mode][data-v=part]').click();
+  await panel.locator('[data-a=newKit]').click(); // 내 부품이 없으면 만들기 버튼만 보인다
+  await expect.poll(kits).toEqual([['새 부품', [0]]]);
+  await expect(panel.locator('[data-a=tab][data-k=dtab]')).toHaveText(['판재', '재단 목록']);
+  await panel.locator('[data-a=addPart]').click();
+  await expect.poll(kits).toEqual([['새 부품', [0, 18]]]);
+  await undo.click(); // 부품 단계의 되돌리기는 내 부품을 되돌린다
+  await expect.poll(kits).toEqual([['새 부품', [0]]]);
+  await expect(panel.locator('[data-a=pickPart]')).toHaveCount(1);
+  await panel.locator('[data-a=pickPart]').click();
+  await panel.locator('[data-a=delPart]').click(); // 마지막 판재는 지우지 않는다(빈 부품은 저장되지 않는다)
+  await expect(page.locator('#toast')).toContainText('판재가 하나는');
+  await page.locator('header [data-a=redo]').click();
+  await panel.locator('[data-f="def.name"]').fill('다리 세트');
+  await panel.locator('[data-f="def.name"]').press('Enter');
+  await expect.poll(kits).toEqual([['다리 세트', [0, 18]]]);
+  await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.kits?.map(q => [q.name, q.kind, q.parts.length]), KEY)).toEqual([['다리 세트', 'custom', 2]]);
+
+  await panel.locator('[data-a=toDef]').click(); // 가구에 넣기: 넣을 가구를 고른다. 치수로 만든 가구면 직접 편집으로 바뀌고 되돌리기 한 번에 돌아간다
+  await menu.locator('[data-a=putKit]', { hasText: '책상' }).click();
+  await expect.poll(def).toEqual(['design', '책상', 'custom', 2, 1]);
+  await undo.click();
+  await expect.poll(def).toEqual(['design', '책상', 'table', 0, 0]);
+  await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
+  await panel.locator('.card', { hasText: '다리 세트' }).locator('[data-a=mode][data-v=part]').click(); // 카드의 연필: 그 부품을 고치러 간다
+  await expect.poll(() => page.evaluate(() => [app.ui.mode, app.store.kits.find(k => k.id === app.ui.kitId).name])).toEqual(['part', '다리 세트']);
+  await panel.locator('[data-a=toDef]').click();
+  await menu.locator('[data-a=putKit]:not([data-id])').click(); // 이 부품으로 새 가구
+  await expect.poll(def).toEqual(['design', '다리 세트', 'custom', 0, 0]);
+
+  await page.locator('header [data-a=mode][data-v=part]').click(); // 부품을 지우고 되살린다. 가구에 넣은 사본은 그대로다
+  await panel.locator('[data-a=delDef]').click();
+  await expect.poll(kits).toEqual([]);
+  await expect(panel.locator('[data-a=newKit]')).toBeVisible();
+  await undo.click();
+  await expect.poll(kits).toEqual([['다리 세트', [0, 18]]]);
+  expect(await page.evaluate(() => app.proj.library.at(-1).parts.length)).toBe(2);
 });
 
 test('부품 묶음: 여러 부품을 함께 옮기고 돌리며, 묶으면 화면에서 통째로 골라진다', { tag: '@render' }, async ({ page }) => {
@@ -695,7 +734,7 @@ test('부품 묶음: 여러 부품을 함께 옮기고 돌리며, 묶으면 화�
   await panel.locator('[data-a=dupPart]').click(); // 둘째 판재: 오른쪽으로 50mm
   await expect(rows).toHaveCount(2);
   await rows.first().click({ modifiers: ['Shift'] }); // Shift로 더한다
-  await expect(panel.locator('h3').first()).toHaveText('부품 2개 선택');
+  await expect(panel.locator('h3', { hasText: '선택' })).toHaveText('판재 2개 선택');
   const spots = () => page.evaluate(() => app.proj.library.find(d => d.id === app.ui.defId).parts.map(p => [p.x, p.z, p.ry]));
   const picked = () => page.evaluate(() => app.ui.partIds.length);
 
@@ -736,15 +775,15 @@ test('부품 묶음: 여러 부품을 함께 옮기고 돌리며, 묶으면 화�
 
 test('작업 순서: 앞 단계에서 만든 것을 다음 단계의 카드에서 꺼내 쓴다', async ({ page }) => {
   await example(page);
-  expect(await page.locator('header .modes button').evaluateAll(els => els.map(el => el.dataset.v))).toEqual(['design', 'room', 'house']);
+  expect(await page.locator('header .modes button').evaluateAll(els => els.map(el => el.dataset.v))).toEqual(['part', 'design', 'room', 'house']);
   const panel = page.locator('#pbody'), first = panel.locator('.card b').first();
-  await page.locator('header [data-a=mode][data-v=design]').click(); // 설계에서 만든 가구는 방 배치의 내 가구 맨 앞에
+  await page.locator('header [data-a=mode][data-v=design]').click(); // 가구 단계에서 만든 가구는 방 단계의 내 가구 맨 앞에
   await panel.locator('[data-a=newDefUI]').click();
   await panel.locator('[data-a=newDef][data-v=custom]').click();
   await page.locator('header [data-a=mode][data-v=room]').click();
   await expect(first).toHaveText('새 가구');
 
-  await page.locator('header [data-a=rooms]').click(); // 방 배치에서 만든 방은 집의 내 방 맨 앞에
+  await page.locator('header [data-a=rooms]').click(); // 방 단계에서 만든 방은 집의 내 방 맨 앞에
   await page.locator('#menu [data-a=newProj]').click();
   await page.locator('header [data-a=mode][data-v=house]').click();
   await expect(first).toHaveText('방 2');

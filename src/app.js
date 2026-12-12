@@ -164,14 +164,14 @@ if (locked) window.fmBar?.('지금은 저장되지 않습니다', '이 저장본
 const shareHash = location.hash.startsWith('#room='), shared = shareHash ? await M.decodeShare(location.hash.slice(6)) : null;
 let viewing = shared?.room ? shared : null;
 let proj = viewing || store.projects.find(p => p.id === store.cur) || store.projects[0];
-const ui = { mode: 'room', view: '3d', side: 'E', tab: 'add', dtab: 'edit', sel: null, defId: null, partIds: [], multi: false, q: '', cat: '전체', pick: null, walk: false }; // q: 가구 검색어, cat: 가구 탭의 분류, pick: 밑그림 점 찍기 { kind: 'scale' | 'origin', pts }, walk: 통로 보기(저장하지 않음), partIds: 설계 화면에서 고른 부품들, multi: 누를 때마다 선택에 더하기(Shift+클릭과 같음)
+const ui = { mode: 'room', view: '3d', side: 'E', tab: 'add', dtab: 'edit', sel: null, defId: null, kitId: null, partIds: [], multi: false, q: '', cat: '전체', pick: null, walk: false }; // q: 가구 검색어, cat: 가구 탭의 분류, pick: 밑그림 점 찍기 { kind: 'scale' | 'origin', pts }, walk: 통로 보기(저장하지 않음), partIds: 설계 화면에서 고른 부품들, multi: 누를 때마다 선택에 더하기(Shift+클릭과 같음)
 const hist = { undo: [], redo: [] };
 let house = null, draft = null; // 집 도면과 적용 전인 모양 변경·분할·병합
 const houseRoom = () => store.projects.find(p => p.home?.level === M.currentLevel(store) && p.id === ui.roomId);
-const isHouse = () => ui.mode === 'house';
+const isHouse = () => ui.mode === 'house', isPart = () => ui.mode === 'part', isDesign = () => ui.mode === 'design' || isPart(); // 부품 단계는 설계 화면이 가구 대신 내 부품 하나(store.kits)를 연다
 let bad = { items: new Map(), doors: new Set() };
 
-const curDef = () => proj.library.find(d => d.id === ui.defId);
+const curDef = () => (isPart() ? store.kits.find(k => k.id === ui.kitId) : proj.library.find(d => d.id === ui.defId)); // 설계 화면이 연 것: 가구, 부품 단계에서는 내 부품
 const selItem = () => (ui.sel?.type === 'item' ? proj.items.find(i => i.id === ui.sel.id) : null);
 const selOpen = () => (ui.sel?.type === 'open' ? proj.openings.find(o => o.id === ui.sel.id) : null);
 const selBlock = () => (ui.sel?.type === 'block' ? proj.blocks.find(b => b.id === ui.sel.id) : null);
@@ -184,7 +184,7 @@ const selPart = () => { const ps = selParts(); return ps.length === 1 ? ps[0] : 
 function setProj(p) { if (!viewing) { store.projects[store.projects.indexOf(proj)] = p; store.cur = p.id; store.library = p.library; } proj = p; } // 지금 방의 library가 곧 공용 가구 목록(보기 방의 library는 그 방 것)
 // shortcut: 스냅숏마다 밑그림(data URL, 수백 KB)까지 복사된다(최대 60개), 메모리가 문제 되면 bg를 되돌리기 기록 밖에 둔다
 // 집에서는 방을 통째로 교체하거나 home을 새로 지정하거나 문을 추가한다. 밑그림과 가구를 매번 복제하지 않는다.
-const snapshot = () => isHouse() ? { cur: proj.id, selected: ui.roomId, houseId: store.houseId, houses: structuredClone(store.houses), openWalls: store.openWalls, projects: store.projects.map(p => ({ ...p, openings: [...p.openings] })) } : JSON.stringify(proj);
+const snapshot = () => isHouse() ? { cur: proj.id, selected: ui.roomId, houseId: store.houseId, houses: structuredClone(store.houses), openWalls: store.openWalls, projects: store.projects.map(p => ({ ...p, openings: [...p.openings] })) } : isPart() ? { kits: JSON.stringify(store.kits), kitId: ui.kitId } : JSON.stringify(proj); // 부품 단계의 편집은 방이 아니라 내 부품에 남는다
 function snap() { needsSave = true; hist.undo.push(snapshot()); if (hist.undo.length > 60) hist.undo.shift(); hist.redo = []; }
 function commit(fn) { if (viewing) return; snap(); fn(); refresh(); }
 function travel(from, to) {
@@ -196,12 +196,14 @@ function travel(from, to) {
     store.houses = state.houses; store.houseId = state.houseId;
     store.projects = state.projects; store.cur = state.cur; store.openWalls = state.openWalls; ui.roomId = state.selected;
     proj = store.projects.find(p => p.id === store.cur);
-  } else setProj(JSON.parse(state));
+  } else if (isPart()) { store.kits = JSON.parse(state.kits); ui.kitId = state.kitId; }
+  else setProj(JSON.parse(state));
   refresh();
   if (isHouse()) fit();
 }
 function refresh() { // 모든 변경 뒤: 값 범위를 다시 맞추고(sanitize) 장면·패널·저장을 갱신
   if (!isHouse()) setProj(M.sanitize(proj));
+  if (isPart()) store.kits = M.kitList(store.kits); // 내 부품의 값 범위도 맞춘다
   if (ui.sel && !selItem() && !selOpen() && !selBlock() && !selPiece() && !selWall()) ui.sel = null;
   if (!proj.bg) ui.pick = null;
   rebuild();
@@ -504,7 +506,7 @@ function rebuild(hideSelection = false) {
   $('#hud').innerHTML = start.open ? `<div class="preview">${icon('sofa')}<b>침실 예시</b> ${fmt(proj.room.w)} × ${fmt(proj.room.d)} mm</div>`
     : isHouse() ? houseHud(walk) : pk ? `<span class="chip pick">${pk}</span> <button class="btn" data-a="desel">취소</button>`
     : ui.mode === 'room' ? (n ? `<span class="chip bad">겹침·막힘 ${n}</span> ` : '') + walk
-    : ui.mode === 'design' && curDef() ? `<button class="btn${ui.multi ? ' on' : ''}" data-a="multi" aria-pressed="${ui.multi}" title="켜면 누르는 부품이 선택에 더해집니다. Shift를 누른 채 눌러도 됩니다">여러 개 선택</button>`
+    : isDesign() && curDef() ? `<button class="btn${ui.multi ? ' on' : ''}" data-a="multi" aria-pressed="${ui.multi}" title="켜면 누르는 판재가 선택에 더해집니다. Shift를 누른 채 눌러도 됩니다">여러 개 선택</button>`
       + (gizmo.object ? ` <div class="seg">${[['translate', '이동'], ['rotate', '회전']].map(([v, t]) => `<button data-a="gmode" data-v="${v}"${v === gizmo.mode ? ' class="on"' : ''}>${t}</button>`).join('')}</div>` : '') : ''; // 고른 부품을 끌 때: 화살표(이동) / 고리(회전)
   world.updateMatrixWorld(true); // 다음 프레임을 그리기 전에 눌러도 새 물체가 잡히게
   invalidate();
@@ -562,14 +564,16 @@ function setView() { // 평면 = 바로 위에서 보는 정사영(회전 잠금
   controls.touches.ONE = plan ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE; controls.mouseButtons.LEFT = plan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
   rebuild(); fit();
 }
-function go(mode, defId) { // defId: 생략 = 지금 것 유지, null = 새 가구 고르기 화면
+function go(mode, id) { // id: 생략 = 지금 것 유지. 가구 단계에서 null = 새 가구 고르기 화면, 부품 단계에서는 열 부품
   draft = null;
   if (isHouse() !== (mode === 'house')) {
     if (isHouse()) setProj(M.sanitize({ ...proj, library: store.library })); // 집에서는 sanitize를 건너뛴다. 다른 방에서 지운 가구가 이 방에 남아 있을 수 있다
     hist.undo = []; hist.redo = []; $('#pbody').scrollTop = 0;
     if (mode === 'house') { ui.view = 'plan'; if (proj.home?.level === M.currentLevel(store)) ui.roomId = proj.id; }
   }
-  Object.assign(ui, { mode, sel: null, partIds: [], multi: false, pick: null, defId: defId !== undefined ? defId : curDef() ? ui.defId : proj.library[0]?.id ?? null });
+  if (isPart() !== (mode === 'part')) { hist.undo = []; hist.redo = []; } // 되돌리기 기록은 방과 내 부품이 따로다
+  const keep = (list, cur) => (id !== undefined ? id : list.some(x => x.id === cur) ? cur : list[0]?.id ?? null);
+  Object.assign(ui, { mode, sel: null, partIds: [], multi: false, pick: null }, mode === 'part' ? { kitId: keep(store.kits, ui.kitId) } : { defId: keep(proj.library, ui.defId) });
   setView(); renderPanel();
 }
 const scheme = matchMedia('(prefers-color-scheme: dark)');
@@ -633,7 +637,7 @@ function up(e) {
   if (ui.pick) return pickAt(e);
   const h = hitTest(e);
   if (house && h) ui.roomId = h.data.room;
-  if (ui.mode === 'room') ui.sel = h ? { type: 'item', id: h.data.item } : null; else if (ui.mode === 'design') { pickParts(h?.data.part, e.shiftKey || e.ctrlKey || e.metaKey || ui.multi); reveal = true; }
+  if (ui.mode === 'room') ui.sel = h ? { type: 'item', id: h.data.item } : null; else if (isDesign()) { pickParts(h?.data.part, e.shiftKey || e.ctrlKey || e.metaKey || ui.multi); reveal = true; }
   rebuild(); renderPanel();
 }
 function pickParts(id, add) { // 화면에서 누른 부품. 묶음(g)이면 통째로 고르고, add(Shift·여러 개 선택)면 지금 선택에 더하거나 뺀다
@@ -808,7 +812,7 @@ function housePanel() {
     return `<div class="join"><span>${WALLS[side.wall]} · ${esc(other.name)}<small>${fmt(j.s1 - j.s0)} mm</small></span>${status}${btn(j.open ? '벽 복원' : '벽 없애기', 'toggleWall', `data-i="${i}"`)}</div>`;
   }).join('');
   return `<div class="head"><h2>집 배치도</h2><small>방 ${rooms.length}개${house && !house.clash.size ? ' · 바닥 ' + rooms.reduce((v, r) => v + r.area, 0).toFixed(1) + ' m²' : ''}</small></div>
-    <div class="grid">${sel('집 선택', 'location.house', home.id, store.houses.map(h => [h.id, h.name]))}${sel('층 선택', 'location.floor', home.level, home.floors.map(f => [f.id, f.name]))}</div>
+    <div class="grid">${sel('집', 'location.house', home.id, store.houses.map(h => [h.id, h.name]))}${sel('층', 'location.floor', home.level, home.floors.map(f => [f.id, f.name]))}</div>
     <div class="row">${btn('＋ 새 집', 'levelForm', 'data-v="house"')}${btn('＋ 층 추가', 'levelForm', 'data-v="floor"')}${btn('집·층 관리', 'levelForm')}</div>
     ${house ? `<div class="list">${rooms.map(r => `<button data-a="housePick" data-id="${esc(r.id)}"${r.id === p?.id ? ' class="on"' : ''}><span>${esc(r.name)}</span>${house.clash.has(r.id) ? '<small class="bad">겹침</small>' : ''}<small>${r.area.toFixed(1)} m²</small></button>`).join('')}</div>` : ''}
     ${p ? `<div class="row">${btn('모양 편집', 'editRoom', 'data-v="shape"')}${btn('방 분할', 'editRoom', 'data-v="split"')}${btn('방 병합', 'editRoom', 'data-v="merge"' + (links ? '' : ' disabled'))}</div>
@@ -819,7 +823,7 @@ function housePanel() {
     <div class="row"><h3>내 방</h3><button class="ib" data-a="newProj">${icon('plus')}새 방</button></div>
     ${shelf.length && p ? sel('선택한 방에 붙일 방향', 'ui.side', ui.side, [['E', '오른쪽 →'], ['S', '아래쪽 ↓'], ['W', '왼쪽 ←'], ['N', '위쪽 ↑']]) : ''}
     ${shelf.length ? `<div class="cards">${shelf.map(q => `<div class="card"><button data-a="houseAdd" data-id="${esc(q.id)}">${roomThumb(q)}<b>${esc(q.name)}</b><small>${q.home ? esc(M.levelName(store, q.home.level)) + '에서 복사' : fmt(q.room.w) + ' × ' + fmt(q.room.d)}</small></button><button class="ib mini" data-a="proj" data-id="${esc(q.id)}" aria-label="${esc(q.name)} 방 편집" title="방 편집">${icon('pencil')}</button></div>`).join('')}</div>` : ''}
-    <p class="hint">${shelf.length ? '방을 누르면 이 층에 놓입니다. ' : ''}방 배치에서 고치면 집에도 반영되고, 집에서 뺀 방은 여기로 돌아옵니다.</p>`;
+    <p class="hint">${shelf.length ? '방을 누르면 이 층에 놓입니다. ' : ''}방 단계에서 고치면 집에도 반영되고, 집에서 뺀 방은 여기로 돌아옵니다.</p>`;
 }
 function roomPanel() {
   const it = selItem(), o = selOpen(), bl = selBlock(), pc = selPiece(), wl = selWall(), { room } = proj;
@@ -828,7 +832,7 @@ function roomPanel() {
     return `${head(d.name, size(s.b) + ' mm', bad.items.get(it.id) || (M.openZones(proj, it).some(z => z.blocked) && '열림 막힘'))}
       <div class="row">${[[90, '↺ 90°'], [15, '↺ 15°'], [-15, '↻ 15°'], [-90, '↻ 90°']].map(([v, t]) => btn(t, 'rot', `data-v="${v}"`)).join('')}</div>
       <div class="grid">${fld('왼쪽 벽에서', 'item.left', Math.round(gap.left), 'mm', '')}${fld('위쪽 벽에서', 'item.top', Math.round(gap.top), 'mm', '')}${fld('회전', 'item.rot', it.rot, '°', -360)}${fld('바닥에서', 'item.y', it.y)}</div>
-      <div class="row pairs">${btn('아래 가구 위에 올리기', 'onTop')}${btn('복제', 'dup')}${btn('설계 수정', 'mode', `data-v="design" data-id="${esc(d.id)}"`)}${btn('삭제', 'del', '', 'danger')}</div>`;
+      <div class="row pairs">${btn('아래 가구 위에 올리기', 'onTop')}${btn('복제', 'dup')}${btn('가구 편집', 'mode', `data-v="design" data-id="${esc(d.id)}"`)}${btn('삭제', 'del', '', 'danger')}</div>`;
   }
   if (o) {
     const door = o.type === 'door', horiz = 'NS'.includes(o.wall), ends = horiz ? ['왼쪽', '오른쪽'] : ['위쪽', '아래쪽'];
@@ -848,9 +852,9 @@ function roomPanel() {
       <div class="row">${btn('삭제', 'del', '', 'danger')}</div>`;
   return tabs('tab', [['add', '가구'], ['room', '방'], ['open', '벽·문·기둥']]) + {
     add: () => `${search}${tabs('cat', ['전체', '내 가구', ...CATS].map(c => [c, c]), 'chips')}
-      ${['전체', '내 가구'].includes(ui.cat) ? `<div class="grp"><div class="row"><h3>내 가구</h3><button class="ib" data-n="" data-a="newDefUI">${icon('plus')}새 가구</button></div><div class="cards">${[...proj.library].sort((a, b) => (b.id === ui.defId) - (a.id === ui.defId)).map(d => `<div class="card" data-n="${esc(d.name.toLowerCase())}"><button data-a="add" data-id="${esc(d.id)}"><b>${esc(d.name)}</b><small>${size(M.bounds(M.partsOf(d)))}</small></button><button class="ib mini" data-a="mode" data-v="design" data-id="${esc(d.id)}" aria-label="${esc(d.name)} 설계" title="설계 수정">${icon('pencil')}</button></div>`).join('')}</div></div>` : ''}
+      ${['전체', '내 가구'].includes(ui.cat) ? `<div class="grp"><div class="row"><h3>내 가구</h3><button class="ib" data-n="" data-a="newDefUI">${icon('plus')}새 가구</button></div><div class="cards">${[...proj.library].sort((a, b) => (b.id === ui.defId) - (a.id === ui.defId)).map(d => `<div class="card" data-n="${esc(d.name.toLowerCase())}"><button data-a="add" data-id="${esc(d.id)}"><b>${esc(d.name)}</b><small>${size(M.bounds(M.partsOf(d)))}</small></button><button class="ib mini" data-a="mode" data-v="design" data-id="${esc(d.id)}" aria-label="${esc(d.name)} 가구 편집" title="가구 편집">${icon('pencil')}</button></div>`).join('')}</div></div>` : ''}
       ${CATS.filter(c => ui.cat === '전체' || ui.cat === c).map(c => `<div class="grp"><h3>${c}</h3><div class="cards">${CATALOG.map((e, i) => e.cat === c && !M.findDef(proj.library, e) ? `<div class="card" data-n="${esc(e.name.toLowerCase())}"><button data-a="addCat" data-i="${i}"><b>${esc(e.name)}</b><small>${size(M.bounds(M.partsOf(e)))}</small></button></div>` : '').join('')}</div></div>`).join('')}
-      ${empty}<p class="hint">가구를 누르면 방의 빈자리에 놓입니다. 치수는 대표값이니 연필 버튼의 설계에서 실제 크기로 고치세요.</p>`,
+      ${empty}<p class="hint">가구를 누르면 방의 빈자리에 놓입니다. 치수는 대표값이니 카드의 연필을 눌러 실제 크기로 고치세요.</p>`,
     room: () => `<div class="grid">${text('방 이름', 'proj.name', proj.name)}${room.parts.length > 1 ? '' : fld('가로', 'room.w', room.w) + fld('세로', 'room.d', room.d)}${fld('천장 높이', 'room.h', room.h)}
       ${sel('끌기 격자', 'room.snap', String(room.snap), [['0', '없음'], ['10', '10 mm'], ['50', '50 mm'], ['100', '100 mm']])}${colorFld('벽', 'room.wall', room.wall)}${colorFld('바닥', 'room.floor', room.floor)}</div>
       ${room.parts.length > 1 ? `<h3>방 조각</h3><div class="list">${room.parts.map((p, i) => `<button data-a="pick" data-t="part" data-id="${esc(p.id)}"><span>조각 ${i + 1}</span><small>${fmt(p.w)} × ${fmt(p.d)}</small></button>`).join('')}</div>` : ''}
@@ -869,38 +873,40 @@ function roomPanel() {
 }
 const usedN = id => store.projects.reduce((n, r) => n + r.items.filter(i => i.def === id).length, 0); // 모든 방에 놓인 개수
 function designPanel() {
-  const d = curDef();
-  if (!d) return `<h2>새 가구</h2>${store.kits.length ? `<h3>내 부품으로 시작</h3><div class="cards">${store.kits.map(k => `<div class="card"><button data-a="newDef" data-kit="${esc(k.id)}"><b>${esc(k.name)}</b><small>부품 ${k.parts.length}개</small></button></div>`).join('')}</div><h3>종류에서 시작</h3>` : ''}
+  const d = curDef(), kit = isPart();
+  if (!d && kit) return `<div class="head"><h2>부품</h2></div><p class="hint">다리 세트나 서랍 한 칸처럼 여러 가구에 다시 쓸 것을 부품으로 만들어 둡니다. 가구를 만들다가 고른 판재를 저장해도 여기에 모입니다.</p><div class="row">${btn('＋ 새 부품', 'newKit', '', 'pri')}</div>`;
+  if (!d) return `<h2>새 가구</h2>${store.kits.length ? `<h3>내 부품으로 시작</h3><div class="cards">${store.kits.map(k => `<div class="card"><button data-a="newDef" data-kit="${esc(k.id)}"><b>${esc(k.name)}</b><small>판재 ${k.parts.length}개</small></button></div>`).join('')}</div><h3>종류에서 시작</h3>` : ''}
     <div class="cards">${Object.entries(M.KINDS).map(([k, v]) => `<div class="card"><button data-a="newDef" data-v="${k}"><b>${v.label}</b><small>치수로 만들기</small></button></div>`).join('')}
-    <div class="card"><button data-a="newDef" data-v="custom"><b>직접 만들기</b><small>부품을 하나씩</small></button></div></div>
+    <div class="card"><button data-a="newDef" data-v="custom"><b>직접 만들기</b><small>판재와 내 부품으로</small></button></div></div>
     <div class="row">${proj.library.length ? btn('취소', 'mode', 'data-v="design"') : ''}${btn('가구 파일 불러오기', 'import')}</div>`;
-  const parts = M.partsOf(d), custom = d.kind === 'custom', used = usedN(d.id), picked = pickedParts(), p = selPart(), issue = M.productionIssue(d);
+  const parts = M.partsOf(d), custom = d.kind === 'custom', used = !kit && usedN(d.id), picked = pickedParts(), p = selPart(), issue = M.productionIssue(d);
   if (custom && ui.dtab === 'kits') ui.dtab = 'edit'; // edit = 이 가구를 고치는 탭(직접 만든 가구는 부품, 치수로 만든 가구는 치수). kits는 치수로 만든 가구의 부품 탭
-  // 부품 탭: 위는 이 가구의 부품(고르고 고치기), 아래는 꺼내 쓸 내 부품. 방 배치의 '내 가구', 집의 '내 방'과 같은 자리·같은 카드다
-  const partsTab = () => `<div class="list scroll">${parts.map(q => `<button data-a="pickPart" data-id="${esc(q.id)}"${ui.partIds.includes(q.id) ? ' class="on"' : ''}><i class="dot" style="background:${q.color}"></i><span>${esc(q.name)}</span><small>${q.w} × ${q.d} × ${q.h}</small></button>`).join('')}</div>
+  // 부품 탭(부품 단계에서는 판재 탭): 위는 이것을 이루는 판재(고르고 고치기), 아래는 꺼내 쓸 내 부품. 방 단계의 '내 가구', 집 단계의 '내 방'과 같은 자리·같은 카드다
+  const partsTab = () => `<div class="row"><h3>판재</h3><button class="ib" data-a="addPart">${icon('plus')}새 판재</button></div>
+    <div class="list scroll">${parts.map(q => `<button data-a="pickPart" data-id="${esc(q.id)}"${ui.partIds.includes(q.id) ? ' class="on"' : ''}><i class="dot" style="background:${q.color}"></i><span>${esc(q.name)}</span><small>${q.w} × ${q.d} × ${q.h}</small></button>`).join('')}</div>
     ${p ? `<div class="row">${btn('복제', 'dupPart')}${btn('삭제', 'delPart', '', 'danger')}</div>
-      <div class="grid">${text('부품 이름', 'part.name', p.name)}${fld('가로', 'part.w', p.w, 'mm', 1)}${fld('깊이', 'part.d', p.d, 'mm', 1)}${fld('높이', 'part.h', p.h, 'mm', 1)}
+      <div class="grid">${text('판재 이름', 'part.name', p.name)}${fld('가로', 'part.w', p.w, 'mm', 1)}${fld('깊이', 'part.d', p.d, 'mm', 1)}${fld('높이', 'part.h', p.h, 'mm', 1)}
       ${fld('왼쪽에서 x', 'part.x', p.x, 'mm', '')}${fld('바닥에서 y', 'part.y', p.y)}${fld('뒤에서 z', 'part.z', p.z, 'mm', '')}
       ${fld('앞뒤 기울기', 'part.rx', p.rx, '°', -180)}${fld('수평 회전', 'part.ry', p.ry, '°', -180)}${fld('좌우 기울기', 'part.rz', p.rz, '°', -180)}${colorFld('재료', 'part.color', p.color)}</div>
       <div class="row"><span class="hint">90° 돌리기</span>${[['wd', '가로↔깊이'], ['wh', '가로↔높이'], ['dh', '깊이↔높이']].map(([v, t]) => btn(t, 'turnPart', `data-v="${v}"`)).join('')}</div>`
-    : picked.length ? `<h3>부품 ${picked.length}개 선택</h3><div class="row">${custom ? btn(picked.every(q => q.g && q.g === picked[0].g) ? '묶음 풀기' : '묶기', 'group') + btn('복제', 'dupPart') + btn('삭제', 'delPart', '', 'danger') : ''}${btn('선택 해제', 'desel')}</div>` : ''}
-    <div class="row"><h3>내 부품</h3><button class="ib" data-a="addPart">${icon('plus')}새 부품</button></div>
-    ${store.kits.length ? `<div class="cards">${store.kits.map(k => `<div class="card"><button data-a="useKit" data-kit="${esc(k.id)}"><b>${esc(k.name)}</b><small>부품 ${k.parts.length}개 · ${size(M.bounds(k.parts))}</small></button><button class="ib mini" data-a="delKit" data-kit="${esc(k.id)}" aria-label="${esc(k.name)} 삭제" title="내 부품에서 삭제">${icon('close')}</button></div>`).reverse().join('')}</div>` : ''}
-    <div class="row">${btn(picked.length ? `고른 부품 ${picked.length}개를 내 부품에 저장` : '이 가구를 내 부품에 저장', 'saveKit', issue ? 'disabled' : '')}</div>
-    <p class="hint">${store.kits.length ? '내 부품을 누르면 이 가구에 한 덩어리로 놓입니다.' : '다시 쓸 부품을 저장해 두면 어느 가구에서든 꺼내 씁니다.'}${custom ? '' : ' 치수로 만든 가구에 부품을 넣으면 부품 직접 편집으로 바뀝니다(되돌리기 가능).'}</p>`;
+    : picked.length ? `<h3>판재 ${picked.length}개 선택</h3><div class="row">${custom ? (kit ? '' : btn(picked.every(q => q.g && q.g === picked[0].g) ? '묶음 풀기' : '묶기', 'group')) + btn('복제', 'dupPart') + btn('삭제', 'delPart', '', 'danger') : ''}${btn('선택 해제', 'desel')}</div>` : ''}
+    ${kit ? '' : `<div class="row"><h3>내 부품</h3><button class="ib" data-a="newKit">${icon('plus')}새 부품</button></div>
+    ${store.kits.length ? `<div class="cards">${store.kits.map(k => `<div class="card"><button data-a="useKit" data-kit="${esc(k.id)}"><b>${esc(k.name)}</b><small>판재 ${k.parts.length}개 · ${size(M.bounds(k.parts))}</small></button><button class="ib mini" data-a="mode" data-v="part" data-id="${esc(k.id)}" aria-label="${esc(k.name)} 부품 편집" title="부품 편집">${icon('pencil')}</button></div>`).reverse().join('')}</div>` : ''}
+    <div class="row">${btn(picked.length ? `고른 판재 ${picked.length}개를 내 부품에 저장` : '이 가구를 내 부품에 저장', 'saveKit', issue ? 'disabled' : '')}</div>
+    <p class="hint">${store.kits.length ? '내 부품을 누르면 이 가구에 한 덩어리로 놓입니다.' : '다시 쓸 것을 부품으로 만들어 두면 어느 가구에서든 꺼내 씁니다.'}${custom ? '' : ' 치수로 만든 가구에 넣으면 직접 편집으로 바뀝니다(되돌리기 가능).'}</p>`}`;
   const dims = () => `<div class="grid">${(pv => M.KINDS[d.kind].fields.map(f => (f.color ? colorFld(f.label, 'param.' + f.k, pv[f.k]) : fld(f.label, 'param.' + f.k, pv[f.k], f.unit, f.min))).join(''))(M.paramsOf(d))}</div>
-    <p class="hint">${M.KINDS[d.kind].ready ? '기성품의 크기와 색을 조절할 수 있습니다. 간섭 판정과 도면, DAE에는 부품을 감싸는 상자를 씁니다.' : `부품 ${parts.length}개가 치수에서 자동으로 만들어집니다.`} 직접 편집으로 바꾸면 부품을 하나씩 고칠 수 있지만 치수 폼은 쓸 수 없습니다(되돌리기 가능).</p>
-    <div class="row">${btn('부품 직접 편집으로 전환', 'toCustom', issue ? 'disabled' : '')}</div>`;
-  const cut = () => { const { rows, area } = M.cutList(parts), buy = M.buyList(parts, d), groups = M.nest(rows, store.cut); return `<table class="cut"><tr><th>부품</th><th>길이</th><th>폭</th><th>두께</th><th>수량</th></tr>
+    <p class="hint">${M.KINDS[d.kind].ready ? '기성품의 크기와 색을 조절할 수 있습니다. 간섭 판정과 도면, DAE에는 곡면 대신 감싸는 상자를 씁니다.' : `판재 ${parts.length}개가 치수에서 자동으로 만들어집니다.`} 직접 편집으로 바꾸면 판재를 하나씩 고칠 수 있지만 치수 폼은 쓸 수 없습니다(되돌리기 가능).</p>
+    <div class="row">${btn('직접 편집으로 전환', 'toCustom', issue ? 'disabled' : '')}</div>`;
+  const cut = () => { const { rows, area } = M.cutList(parts), buy = M.buyList(parts, d), groups = M.nest(rows, store.cut); return `<table class="cut"><tr><th>판재</th><th>길이</th><th>폭</th><th>두께</th><th>수량</th></tr>
     ${rows.map(r => `<tr><td><i class="dot" style="background:${r.color}"></i>${esc(r.name)}</td><td>${r.L}</td><td>${r.W}</td><td>${r.T}</td><td>${r.n}</td></tr>`).join('')}</table>
     ${buy.length ? `<table class="cut"><tr><th>구매품</th><th>규격</th><th>수량</th></tr>${buy.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.spec)}</td><td>${r.n}</td></tr>`).join('')}</table>` : ''}
     <p class="hint">두께 40mm 이하 판재 면적 ${area.toFixed(2)} m². 원판 가장자리 다듬는 여유는 넣지 않았고, 손잡이·매트리스·방석은 구매 목록으로 뺐습니다. 경첩 수는 문 높이 기준 어림입니다.</p><div class="row">${btn('CSV로 저장', 'csv')}</div>
     <div class="grid">${fld('원판 길이', 'cut.L', store.cut.L, 'mm', 300)}${fld('원판 폭', 'cut.W', store.cut.W, 'mm', 300)}${fld('톱날 두께', 'cut.kerf', store.cut.kerf)}</div>
     ${groups.map(g => `<p class="hint">${g.T}mm ${esc(M.colorName(g.color))} — 원판 ${g.sheets.length}장${g.over.length ? ` · 원판보다 큰 조각 ${g.over.length}개는 뺌` : ''}</p>`).join('')}
     ${groups.some(g => g.sheets.length) ? `<div class="nest">${M.nestSVG(groups, store.cut)}</div><div class="row">${btn('배치도 저장 (.svg)', 'nestSvg')}</div>` : ''}`; };
-  return `<div class="grid">${sel('가구', 'ui.defId', d.id, proj.library.map(x => [x.id, x.name]))}${text('이름', 'def.name', d.name)}</div>
-    <div class="row pairs">${btn('방에 놓기', 'place', '', 'pri')}${btn('＋ 새 가구', 'newDefUI')}${btn('복제', 'dupDef')}${btn(used ? `삭제 (모든 방에 놓인 ${used}개도)` : '삭제', 'delDef', '', 'danger')}</div>
-    ${tabs('dtab', custom ? [['edit', '부품'], ['cut', '재단 목록']] : [['kits', '부품'], ['edit', '치수'], ['cut', '재단 목록']])}${productionWarning(issue)}${ui.dtab === 'cut' ? (issue ? '<p class="hint">치수 탭에서 수정하면 재단·구매 목록과 판재 배치를 확인할 수 있습니다.</p>' : cut()) : custom || ui.dtab === 'kits' ? partsTab() : dims()}`;
+  return `<div class="grid">${kit ? sel('부품', 'ui.kitId', d.id, store.kits.map(x => [x.id, x.name])) : sel('가구', 'ui.defId', d.id, proj.library.map(x => [x.id, x.name]))}${text('이름', 'def.name', d.name)}</div>
+    <div class="row pairs">${kit ? btn('가구에 넣기', 'toDef', '', 'pri') + btn('＋ 새 부품', 'newKit') : btn('방에 놓기', 'place', '', 'pri') + btn('＋ 새 가구', 'newDefUI')}${btn('복제', 'dupDef')}${btn(used ? `삭제 (모든 방에 놓인 ${used}개도)` : '삭제', 'delDef', '', 'danger')}</div>
+    ${tabs('dtab', kit ? [['edit', '판재'], ['cut', '재단 목록']] : custom ? [['edit', '부품'], ['cut', '재단 목록']] : [['kits', '부품'], ['edit', '치수'], ['cut', '재단 목록']])}${productionWarning(issue)}${ui.dtab === 'cut' ? (issue ? '<p class="hint">치수 탭에서 수정하면 재단·구매 목록과 판재 배치를 확인할 수 있습니다.</p>' : cut()) : custom || ui.dtab === 'kits' ? partsTab() : dims()}`;
 }
 // 가구 카드: 보이는 것만 같은 렌더러의 작은 영역에서 그려 두고, 부품이 바뀌면 새로 만든다.
 const previews = new WeakMap(), templates = Object.keys(M.KINDS).map(kind => ({ kind, params: {} }));
@@ -946,7 +952,7 @@ function renderPanel() { // 다음 프레임에 그린다: Tab으로 옮겨 간 
     if (body.dataset.panel === 'add') catalogTop = body.scrollTop;
     const top = panel === body.dataset.panel ? body.scrollTop : panel === 'add' ? catalogTop : 0, listTop = body.querySelector('.list.scroll')?.scrollTop || 0;
     body.dataset.panel = panel;
-    body.innerHTML = { room: roomPanel, house: housePanel, design: designPanel }[ui.mode]();
+    body.innerHTML = { room: roomPanel, house: housePanel, design: designPanel, part: designPanel }[ui.mode]();
     thumbnails.disconnect();
     body.querySelectorAll('.card > button:first-child:not([data-v=custom], :has(.plan))').forEach(el => thumbnails.observe(el));
     filterQ(); body.scrollTop = top;
@@ -1077,12 +1083,12 @@ let link; // 공유 링크: 내보내기 대화상자를 열 때 미리 만든�
 const menu = $('#menu'), designDef = () => (ui.mode !== 'room' && !isHouse() ? curDef() : undefined);
 const menuTitle = title => `<div class="head"><h2 id="menu-title">${esc(title)}</h2><button type="button" class="ib x" data-a="close" aria-label="닫기">${icon('close')}</button></div>`;
 const toCustom = d => { d.parts = M.partsOf(d).map(p => M.part({ ...p, id: M.uid() })); d.kind = 'custom'; delete d.params; }; // 치수로 만든 가구 → 부품 직접 편집
-const intoDef = make => { // 지금 가구에 부품을 넣는다. 치수로 만든 가구는 부품 직접 편집으로 바꾸면서 넣는다(되돌리기 한 번에 둘 다 돌아간다)
+const intoDef = make => { // 지금 연 가구(나 부품)에 판재·내 부품을 넣는다. 치수로 만든 가구는 직접 편집으로 바꾸면서 넣는다(되돌리기 한 번에 둘 다 돌아간다)
   const def = curDef(), issue = M.productionIssue(def), made = def?.kind !== 'custom';
   if (!def) return;
   if (issue) return toast(issue);
   commit(() => { if (made) toCustom(def); const ps = make(def.parts); def.parts.push(...ps); ui.partIds = ps.map(p => p.id); ui.dtab = 'edit'; reveal = true; });
-  if (made) toast('부품 직접 편집으로 바꾸고 부품을 넣었습니다(되돌리기 가능)');
+  if (made) toast('직접 편집으로 바꾸고 넣었습니다(되돌리기 가능)');
 };
 const productionAction = fn => () => {
   const d = designDef(), issue = M.productionIssue(d);
@@ -1163,8 +1169,21 @@ const ACT = {
     const def = k ? { id: M.uid(), name: k.name, kind: 'custom', parts: M.kitParts(k, []).map(({ g, ...p }) => p) } : d.v === 'custom' ? { id: M.uid(), name: '새 가구', kind: 'custom', parts: [M.part({ name: '판재', w: 600, d: 300, h: 18 })] } : { id: M.uid(), name: M.KINDS[d.v].label, kind: d.v, params: {} };
     proj.library.push(def); ui.defId = def.id; ui.dtab = 'edit';
   }); fit(); },
-  dupDef: () => commit(() => { const d = JSON.parse(JSON.stringify(curDef())); d.id = M.uid(); d.name += ' 복사'; proj.library.push(d); ui.defId = d.id; }),
-  delDef: () => { commit(() => { const id = ui.defId; proj.items = proj.items.filter(i => i.def !== id); proj.library = proj.library.filter(d => d.id !== id); ui.defId = proj.library[0]?.id ?? null; ui.partIds = []; }); fit(); },
+  dupDef: () => commit(() => { const d = JSON.parse(JSON.stringify(curDef())); d.id = M.uid(); d.name += ' 복사'; if (isPart()) { store.kits.push(d); ui.kitId = d.id; } else { proj.library.push(d); ui.defId = d.id; } }),
+  delDef: () => { commit(() => {
+    if (isPart()) { store.kits = store.kits.filter(k => k.id !== ui.kitId); ui.kitId = store.kits[0]?.id ?? null; } // 가구에 이미 넣은 것은 사본이라 남는다
+    else { const id = ui.defId; proj.items = proj.items.filter(i => i.def !== id); proj.library = proj.library.filter(d => d.id !== id); ui.defId = proj.library[0]?.id ?? null; }
+    ui.partIds = [];
+  }); fit(); },
+  // 부품 단계: 내 부품(store.kits)을 가구처럼 열어 고친다. 되돌리기 기록에는 방 대신 내 부품이 남는다(snapshot)
+  newKit: () => { go('part'); commit(() => { const k = M.kitOf('새 부품', [M.part({ name: '판재', w: 600, d: 300, h: 18 })]); store.kits.push(k); ui.kitId = k.id; ui.dtab = 'edit'; }); fit(); },
+  toDef: () => { // 가구에 넣기: 넣을 가구를 고른다(방·집과 달리 지금 가구가 화면에 보이지 않아서)
+    const k = esc(ui.kitId);
+    menu.innerHTML = `<div>${menuTitle('넣을 가구 고르기')}<div class="list">${proj.library.map(d => `<button data-a="putKit" data-id="${esc(d.id)}" data-kit="${k}"><span>${esc(d.name)}</span><small>${size(M.bounds(M.partsOf(d)))}</small></button>`).join('')}</div>
+      <div class="row">${btn('＋ 이 부품으로 새 가구', 'putKit', `data-kit="${k}"`, 'pri')}</div></div>`;
+    menu.showModal();
+  },
+  putKit: d => { go('design', d.id); if (d.id) ACT.useKit(d); else ACT.newDef(d); },
   toCustom: productionAction(d => commit(() => toCustom(d))),
   place: () => { const def = ui.defId; go('room'); addItem({ def, x: 0, z: 0, rot: 0 }); },
   pickPart: (d, e) => { // 목록에서는 묶음이어도 그 부품 하나만. Shift·여러 개 선택이면 더하거나 뺀다
@@ -1176,40 +1195,38 @@ const ACT = {
   addPart: () => intoDef(parts => [M.part({ name: '판재', w: 600, d: 300, h: 18, y: parts.length ? M.bounds(parts).y1 : 0 })]),
   dupPart: () => commit(() => { const gs = {}, ps = selParts().map(p => M.part({ ...p, id: M.uid(), x: p.x + 50, g: p.g && (gs[p.g] ||= M.uid()) })); curDef().parts.push(...ps); ui.partIds = ps.map(p => p.id); }), // 묶음은 새 묶음으로
   turnPart: d => commit(() => { const p = selPart(), [a, b] = d.v; [p[a], p[b]] = [p[b], p[a]]; }), // 90° 회전 = 두 치수 맞바꾸기. 최소 모서리는 그대로
-  delPart: () => commit(() => { const d = curDef(); d.parts = d.parts.filter(p => !ui.partIds.includes(p.id)); ui.partIds = []; }),
+  delPart: () => {
+    const d = curDef(), rest = d.parts.filter(p => !ui.partIds.includes(p.id));
+    if (isPart() && !rest.length) return toast('부품에는 판재가 하나는 있어야 합니다. 부품을 없애려면 위의 삭제를 누르세요');
+    commit(() => { d.parts = rest; ui.partIds = []; });
+  },
   group: () => commit(() => { const ps = selParts(), g = ps.every(p => p.g && p.g === ps[0].g) ? undefined : M.uid(); for (const p of ps) p.g = g; }), // 이미 한 묶음이면 푼다
-  // 부품 보관함(store.kits): 공구 설정처럼 방 밖에 있어 되돌리기 기록에 들지 않는다. 가구에 넣는 것만 commit
-  saveKit: productionAction(d => { // 고른 부품(없으면 가구 전체)을 이름만 물어 보관한다
+  // 가구 단계에서 내 부품(store.kits)에 저장: 방 밖에 있어 방의 되돌리기 기록에 들지 않는다. 가구에 넣는 것만 commit
+  saveKit: productionAction(d => { // 고른 판재(없으면 가구 전체)를 이름만 물어 부품으로 저장한다
     const picked = pickedParts(), parts = picked.length ? picked : M.partsOf(d);
     menu.innerHTML = `<form>${menuTitle('내 부품에 저장')}
       <label class="fld"><span>이름</span><input name="kit" maxlength="60" required value="${esc(picked.length === 1 ? picked[0].name : d.name)}"></label>
-      <p class="hint">${picked.length ? `고른 부품 ${parts.length}개` : `가구 전체(부품 ${parts.length}개)`}를 서로의 위치 그대로 보관합니다. 어느 가구에서든 부품 탭에서 꺼내 씁니다.</p>
+      <p class="hint">${picked.length ? `고른 판재 ${parts.length}개` : `가구 전체(판재 ${parts.length}개)`}를 서로의 위치 그대로 부품으로 저장합니다. 부품 단계에서 고치고, 어느 가구에서든 꺼내 씁니다.</p>
       <div class="row"><button class="btn pri">저장</button><button type="button" class="btn" data-a="close">취소</button></div></form>`;
     const form = menu.querySelector('form');
     form.onsubmit = e => {
       e.preventDefault();
       const kit = M.kitOf(form.elements.kit.value.trim(), parts);
-      store.kits.push(kit); menu.close(); save(); renderPanel(); toast(`"${kit.name}" 묶음을 내 부품에 저장했습니다`);
+      store.kits.push(kit); menu.close(); save(); renderPanel(); toast(`내 부품에 저장했습니다: ${kit.name}`);
     };
     menu.showModal(); form.elements.kit.select();
   }),
   useKit: d => { const k = store.kits.find(k => k.id === d.kit); if (k) intoDef(parts => M.kitParts(k, parts)); },
-  delKit: d => { // 방 삭제처럼 바로 지우고 알림에서 되살린다
-    const i = store.kits.findIndex(k => k.id === d.kit), put = () => { save(); renderPanel(); };
-    if (i < 0) return;
-    const [gone] = store.kits.splice(i, 1);
-    put(); toast(`"${gone.name}" 묶음을 지웠습니다`, () => { store.kits.splice(Math.min(i, store.kits.length), 0, gone); put(); });
-  },
   // 헤더 대화상자
   help: () => {
     menu.innerHTML = `<div>${menuTitle('사용 방법')}
-      <h3>작업 순서</h3><p class="hint">위쪽 메뉴는 작은 것에서 큰 것 순서이고, 앞 단계에서 만든 것을 다음 단계에서 꺼내 씁니다. 설계에서는 내 부품을 꺼내 가구를 만들고, 방 배치에서는 내 가구를 꺼내 방에 놓고, 집에서는 내 방을 꺼내 집에 놓습니다. 카드를 누르면 놓이고, 카드의 연필을 누르면 그것을 만든 단계로 가서 고칩니다. 어느 단계에서 시작해도 됩니다.</p>
+      <h3>작업 순서</h3><p class="hint">위쪽 메뉴는 만드는 것의 이름이고 작은 것에서 큰 것 순서입니다: 부품 › 가구 › 방 › 집. 앞 단계에서 만든 것을 다음 단계에서 꺼내 씁니다. 가구에서는 내 부품을, 방에서는 내 가구를, 집에서는 내 방을 꺼내 놓습니다. 카드를 누르면 놓이고, 카드의 연필을 누르면 그것을 만든 단계로 가서 고칩니다. 어느 단계에서 시작해도 됩니다.</p>
       <h3>화면 조작</h3><p class="hint">3D에서 빈 곳을 끌면 방이 돌아갑니다. 평면에서는 끌어서 이동합니다. 두 손가락을 벌리거나 마우스 휠을 돌리면 확대·축소됩니다. 화면 맞춤으로 처음 시점에 돌아갈 수 있습니다.</p>
-      <h3>설계와 내 부품</h3><p class="hint">가구는 치수를 넣어 만들거나 부품을 하나씩 조립합니다. 부품을 누르면 화살표로 옮기고 '회전'으로 돌립니다. Shift를 누른 채 누르거나 '여러 개 선택'을 켜면 여러 부품을 함께 고릅니다. 고른 부품은 묶어서 한 덩어리로 다루고, 내 부품에 저장하면 어느 가구에서든 꺼내 씁니다. 묶은 부품은 화면에서 누르면 통째로, 목록에서 누르면 하나만 골라집니다.</p>
-      <h3>가구 배치</h3><p class="hint">가구 카드를 누르면 빈자리에 놓입니다. 터치할 때는 먼저 가구를 선택한 뒤 끌어 주세요. 마우스로는 바로 끌 수 있습니다. 소품을 가구 위에 올리려면 겹치게 놓고 소품에서 '아래 가구 위에 올리기'를 누르세요. 가구 목록은 모든 방이 함께 써서, 설계를 고치면 다른 방에 놓인 것도 바뀝니다.</p>
+      <h3>부품과 가구</h3><p class="hint">부품은 판재를 조립해 만듭니다. 부품 단계에서 새로 만들거나, 가구를 만들다가 고른 판재를 '내 부품에 저장'합니다. 가구는 치수를 넣어 만들거나 판재와 내 부품을 조립합니다. 가구에 넣은 부품은 사본이라, 나중에 부품을 고쳐도 이미 넣은 것은 바뀌지 않습니다. 판재를 누르면 화살표로 옮기고 '회전'으로 돌립니다. Shift를 누른 채 누르거나 '여러 개 선택'을 켜면 여러 판재를 함께 고릅니다. 넣은 부품과 '묶기'로 묶은 판재는 화면에서 누르면 통째로, 목록에서 누르면 하나만 골라집니다.</p>
+      <h3>방에 가구 놓기</h3><p class="hint">가구 카드를 누르면 빈자리에 놓입니다. 터치할 때는 먼저 가구를 선택한 뒤 끌어 주세요. 마우스로는 바로 끌 수 있습니다. 소품을 가구 위에 올리려면 겹치게 놓고 소품에서 '아래 가구 위에 올리기'를 누르세요. 내 가구는 모든 방이 함께 써서, 가구를 고치면 다른 방에 놓인 것도 바뀝니다.</p>
       <h3>집 배치도</h3><p class="hint">집과 층을 고르고 내 방에서 방을 꺼내 놓으세요. 놓인 방을 고르면 모양을 바꾸거나 방을 나누고 합칠 수 있습니다. 두 방을 따로 유지하면서 연결하려면 맞닿은 벽에서 벽 없애기를 누르세요. 새 연결문은 선택한 방에 달립니다.</p>
-      <h3>키보드 단축키</h3><p class="hint">방향키로 10 mm씩, Shift와 함께 누르면 100 mm씩 이동합니다. R로 90° 회전하고, Esc로 선택을 해제합니다. Delete로 선택한 가구나 부품을 삭제합니다.</p>
-      <h3>저장과 백업</h3><p class="hint">설계는 이 브라우저에 자동으로 저장됩니다. 다른 기기로 옮기려면 내보내기에서 전체 백업 파일을 저장하세요.</p></div>`;
+      <h3>키보드 단축키</h3><p class="hint">방향키로 10 mm씩, Shift와 함께 누르면 100 mm씩 이동합니다. R로 90° 회전하고, Esc로 선택을 해제합니다. Delete로 선택한 가구나 판재를 삭제합니다.</p>
+      <h3>저장과 백업</h3><p class="hint">만든 것은 이 브라우저에 자동으로 저장됩니다. 다른 기기로 옮기려면 내보내기에서 전체 백업 파일을 저장하세요.</p></div>`;
     menu.showModal();
   },
   rooms: () => {
@@ -1228,7 +1245,7 @@ const ACT = {
     if (!d && !isHouse()) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${location.origin}${location.pathname}#room=${s}`; }); }
     menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn('SketchUp용 3D (.dae)', 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
       : btn('평면도 (.png)', 'png') + btn('평면도 인쇄·PDF', 'print') + btn('화면 이미지 (.png)', 'shot') + (navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
-      ${issue ? productionWarning(issue) + '<p class="hint">설계 화면의 치수 탭에서 수정하면 재단 목록을 저장할 수 있습니다.</p>' : ''}
+      ${issue ? productionWarning(issue) + '<p class="hint">가구 단계의 치수 탭에서 수정하면 재단 목록을 저장할 수 있습니다.</p>' : ''}
       ${isHouse() ? '<p class="hint">평면도와 3D는 선택한 층을 저장합니다. 전체 백업에는 모든 집과 층이 포함됩니다.</p>' : d ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>
       <h3>공유</h3><div class="row">${btn('공유 링크 복사', 'share', '', 'pri')}</div><p class="hint">링크에 방 내용이 그대로 들어 있습니다(서버에 올라가지 않음). 고친 뒤에는 링크를 다시 만드세요.</p>`}
       <h3>백업</h3><div class="row">${isHouse() ? '' : btn('이 방만 저장 (.json)', 'json')}${btn('가구만 저장 (.json)', 'lib')}${btn('전체 백업 (.json)', 'backup')}${btn('파일에서 불러오기', 'import')}</div>
@@ -1324,7 +1341,7 @@ $('#file').addEventListener('change', async e => {
       if (store.houses.length > homes) store.houseId = store.houses.find(h => h.id === all.houseId)?.id || store.houses[homes].id;
       hist.undo = []; hist.redo = []; setLevelRoom(); refresh(); fit();
     } else openProject(proj);
-    const added = [store.houses.length > homes && `집 ${store.houses.length - homes}개`, count() > levels && `층 ${count() - levels}개`, n && `방 ${n}개`, store.kits.length > kits && `부품 묶음 ${store.kits.length - kits}개`, opened && `개방한 구간 ${opened}곳`].filter(Boolean);
+    const added = [store.houses.length > homes && `집 ${store.houses.length - homes}개`, count() > levels && `층 ${count() - levels}개`, n && `방 ${n}개`, store.kits.length > kits && `부품 ${store.kits.length - kits}개`, opened && `개방한 구간 ${opened}곳`].filter(Boolean);
     return toast(added.length ? added.join(' · ') + (opened ? '을' : '를') + ' 불러왔습니다' : '새로 더할 방이 없습니다');
   }
   if (!p) return toast('읽을 수 없는 파일입니다');

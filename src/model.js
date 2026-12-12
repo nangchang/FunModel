@@ -100,6 +100,19 @@ function chair(p) {
 const n = (k, label, v, min = 0, unit = 'mm', max = 20000) => ({ k, label, v, min, unit, max });
 const col = (k, label, v) => ({ k, label, v, color: true });
 const WDH = (W, D, H, m = 100) => [n('W', '가로', W, 100), n('D', '깊이', D, 100), n('H', '높이', H, m)];
+// 기성품의 모양은 부품마다 x·y·z 시작점과 끝점을 전체 치수의 %로 지정한다.
+// 경계를 먼저 반올림하면 홀수 치수에서도 맞닿은 부품 사이가 벌어지지 않는다. 재단 목록에서는 뺀다.
+function ready(label, W, D, H, [body, C], [detail, C2], pieces) {
+  const start = (pct, size) => Math.min(size - 1, Math.round(pct * size / 100)); // 끝에 붙은 부품도 최소 1mm 확보
+  return { label, ready: true, fields: [n('W', '가로', W, 100), n('D', '깊이', D, 20), n('H', '높이', H, 20), col('C', body, C), col('C2', detail, C2)],
+    build: p => pieces.map(([name, x0, x1, y0, y1, z0, z1, color = 'C', profile]) => {
+      const x = start(x0, p.W), y = start(y0, p.H), z = start(z0, p.D);
+      const piece = P(name, Math.round(x1 * p.W / 100) - x, Math.round(z1 * p.D / 100) - z, Math.round(y1 * p.H / 100) - y,
+        x, y, z, p[color] || color, true);
+      if (profile) piece.profile = profile;
+      return piece;
+    }) };
+}
 export const KINDS = {
   cabinet: { label: '수납장·책장', build: cabinet, fields: [...WDH(800, 350, 1800), n('T', '판재 두께', 18, 3, 'mm', 50), n('shelves', '선반', 4, 0, '개', 30), n('doors', '문', 0, 0, '개', 8), n('plinth', '걸레받이', 60), col('C', '몸통', c.ply), col('C2', '문', c.white)] },
   drawers: { label: '서랍장', build: drawers, fields: [...WDH(900, 450, 800), n('T', '판재 두께', 18, 3, 'mm', 50), n('rows', '서랍 단수', 4, 1, '단', 12), n('plinth', '걸레받이', 60), col('C', '몸통', c.ply), col('C2', '앞판', c.white)] },
@@ -108,6 +121,62 @@ export const KINDS = {
   sofa: { label: '소파', build: sofa, fields: [...WDH(2100, 900, 800, 400), n('arm', '팔걸이 폭', 180, 20, 'mm', 600), n('seat', '좌면 높이', 420, 200, 'mm', 800), col('C', '몸체', c.fabric), col('C2', '방석', c.linen)] },
   chair: { label: '의자', build: chair, fields: [...WDH(450, 480, 850, 300), n('seat', '좌면 높이', 450, 100, 'mm', 1200), col('C', '몸체', c.oak), col('C2', '등받이', c.oak)] },
   box: { label: '단순 상자', build: p => [P('본체', p.W, p.D, p.H, 0, 0, 0, p.C)], fields: [...WDH(600, 600, 600, 1), col('C', '재료', c.gray)] },
+  sectional: ready('카우치 소파', 2700, 1600, 820, ['몸체', c.fabric], ['방석', c.linen], [
+    ['받침', 0, 100, 0, 30, 0, 56], ['등받이', 0, 100, 30, 100, 0, 13, 'C', 'soft'], ['팔걸이 1', 0, 6, 30, 78, 13, 56, 'C', 'soft'], ['팔걸이 2', 94, 100, 30, 78, 13, 56, 'C', 'soft'],
+    ['방석 1', 6, 34, 30, 52, 13, 56, 'C2', 'soft'], ['방석 2', 35, 64, 30, 52, 13, 56, 'C2', 'soft'], ['방석 3', 65, 94, 30, 52, 13, 100, 'C2', 'soft'], ['발 받침', 65, 94, 0, 30, 56, 100],
+  ]),
+  rack: ready('스탠드 행거', 1000, 450, 1600, ['프레임', c.black], ['선반', c.oak], [
+    ['왼발', 0, 4, 0, 2, 0, 100], ['오른발', 96, 100, 0, 2, 0, 100], ['기둥 1', 0, 4, 2, 98, 46, 54], ['기둥 2', 96, 100, 2, 98, 46, 54],
+    ['옷걸이 봉', 0, 100, 98, 100, 46, 54], ['아래 선반', 4, 96, 8, 10, 4, 96, 'C2'],
+  ]),
+  lamp: ready('갓 스탠드', 400, 400, 1550, ['기둥', c.walnut], ['갓', '#f5dab2'], [
+    ['받침', 14, 86, 0, 4, 14, 86, 'C', 'cylinder'], ['기둥', 45, 55, 4, 75, 45, 55, 'C', 'cylinder'], ['갓', 0, 100, 75, 100, 0, 100, 'C2', 'shade'],
+  ]),
+  taskLamp: ready('독서등', 180, 320, 450, ['몸체', '#447569'], ['조명', '#ffe4a2'], [
+    ['받침', 6, 94, 0, 7, 0, 50, 'C', 'cylinder'], ['기둥', 43, 57, 7, 100, 10, 18, 'C', 'cylinder'], ['연결대', 43, 57, 92, 100, 18, 83],
+    ['전등갓', 0, 100, 72, 92, 56, 100], ['조명', 6, 94, 69, 72, 59, 97, 'C2'],
+  ]),
+  plant: ready('화분', 380, 380, 700, ['화분', '#cd815f'], ['잎', '#527d4b'], [
+    ['화분', 22, 78, 0, 33, 22, 78, 'C', 'pot'], ['테두리', 18, 82, 33, 38, 18, 82, 'C', 'cylinder'], ['흙', 22, 78, 38, 39, 22, 78, '#614738', 'cylinder'],
+    ['줄기', 46, 54, 39, 90, 46, 54, '#496743', 'cylinder'], ['잎 1', 0, 54, 46, 76, 31, 70, 'C2', 'round'], ['잎 2', 46, 100, 51, 83, 27, 69, 'C2', 'round'],
+    ['잎 3', 33, 64, 57, 92, 0, 57, '#658e50', 'round'], ['잎 4', 30, 76, 54, 86, 42, 100, 'C2', 'round'], ['잎 5', 27, 62, 64, 100, 32, 66, '#86a963', 'round'],
+  ]),
+  flowers: ready('꽃병', 240, 180, 380, ['화병', '#98bdc8'], ['꽃', '#ed987e'], [
+    ['화병', 24, 76, 0, 39, 12, 88, 'C', 'round'], ['목', 34, 66, 39, 52, 26, 74, 'C', 'cylinder'],
+    ['줄기 1', 35, 38, 52, 82, 38, 42, '#498166', 'cylinder'], ['줄기 2', 48, 51, 52, 90, 62, 66, '#498166', 'cylinder'], ['줄기 3', 62, 65, 52, 78, 37, 41, '#498166', 'cylinder'],
+    ['꽃 1', 0, 45, 69, 92, 5, 55, 'C2', 'round'], ['꽃 2', 36, 66, 83, 100, 52, 100, '#ffd581', 'round'], ['꽃 3', 54, 100, 65, 89, 0, 56, 'C2', 'round'],
+  ]),
+  frame: ready('액자·거울', 500, 35, 700, ['프레임', c.oak], ['안쪽', '#adc7d4'], [
+    ['프레임', 0, 100, 0, 100, 0, 80], ['안쪽', 5, 95, 4, 96, 80, 100, 'C2'],
+  ]),
+  art: ready('풍경 액자', 800, 35, 600, ['프레임', c.walnut], ['하늘', '#f9dcc0'], [
+    ['프레임', 0, 100, 0, 100, 0, 60], ['여백', 3, 97, 4, 96, 60, 70, c.white], ['하늘', 9, 91, 12, 88, 70, 80, 'C2'],
+    ['해', 61, 75, 58, 77, 80, 90, '#fc8c5a', 'round'], ['산', 9, 55, 26, 54, 80, 90, '#8b9bbe', 'round'], ['바다', 9, 91, 12, 33, 80, 100, '#496887'],
+  ]),
+  cushion: ready('쿠션·베개', 450, 160, 450, ['원단', '#d79365'], ['띠', c.linen], [
+    ['쿠션', 0, 100, 1, 99, 2, 98, 'C', 'soft'], ['띠', 37, 63, 0, 100, 0, 100, 'C2', 'soft'],
+  ]),
+  monitor: ready('모니터', 615, 220, 460, ['프레임', c.black], ['화면', '#465678'], [
+    ['받침', 27, 73, 0, 4, 0, 100], ['기둥', 45, 55, 4, 47, 30, 48], ['본체', 0, 100, 21, 100, 48, 70], ['화면', 2, 98, 26, 98, 70, 74, 'C2'],
+  ]),
+  laptop: ready('노트북', 340, 240, 230, ['본체', c.metal], ['화면', '#49678d'], [
+    ['본체', 0, 100, 0, 7, 0, 100], ['키보드', 5, 95, 7, 8, 11, 66, c.black], ['터치패드', 34, 66, 7, 8, 71, 95, c.gray],
+    ['덮개', 0, 100, 7, 100, 0, 4], ['화면', 3, 97, 12, 96, 4, 5, 'C2'],
+  ]),
+  keyboard: ready('키보드', 360, 140, 32, ['본체', c.gray], ['키캡', c.white], [
+    ['본체', 0, 100, 0, 52, 0, 100], ['숫자 행', 3, 97, 52, 100, 6, 21, 'C2'], ['윗글쇠', 3, 97, 52, 100, 24, 39, 'C2'],
+    ['가운데 글쇠', 3, 97, 52, 100, 42, 57, 'C2'], ['아랫글쇠', 3, 97, 52, 100, 60, 75, 'C2'], ['스페이스바', 26, 74, 52, 100, 78, 94, 'C2'],
+  ]),
+  books: ready('책 더미', 200, 270, 105, ['아래 표지', '#497975'], ['위 표지', '#d5835c'], [
+    ['책 1', 0, 100, 0, 35, 0, 100], ['책 2', 4, 91, 35, 61, 8, 95, c.linen], ['책 3', 7, 98, 61, 100, 5, 92, 'C2'],
+  ]),
+  speaker: ready('스피커', 180, 240, 320, ['몸체', c.walnut], ['전면', '#3d414a'], [
+    ['몸체', 0, 100, 0, 100, 0, 92], ['전면', 3, 97, 2, 98, 92, 96, 'C2'], ['트위터', 35, 65, 68, 86, 96, 100, c.metal, 'round'], ['우퍼', 17, 83, 13, 51, 96, 100, c.black, 'round'],
+  ]),
+  microwave: ready('전자레인지·오븐', 490, 390, 290, ['몸체', c.white], ['창', '#394455'], [
+    ['본체', 0, 100, 0, 100, 0, 90], ['창', 5, 76, 10, 90, 90, 94, 'C2'], ['손잡이', 69, 73, 18, 82, 94, 100, c.metal],
+    ['표시창', 81, 96, 66, 90, 90, 93, 'C2'], ['다이얼', 84, 93, 23, 39, 90, 98, c.gray, 'round'],
+  ]),
 };
 
 export const paramsOf = d => Object.fromEntries(KINDS[d.kind].fields.map(f => [f.k, f.color ? hex(d.params?.[f.k]) || f.v : num(d.params?.[f.k], f.v, f.min, f.max)]));
@@ -121,7 +190,7 @@ export function partsOf(def) {
 }
 export const part = p => ({ id: str(p.id, uid()), name: str(p.name, '부품'), w: num(p.w, 100, 1, 20000), d: num(p.d, 100, 1, 20000), h: num(p.h, 100, 1, 20000),
   x: num(p.x, 0, -20000, 20000), y: num(p.y, 0, 0, 20000), z: num(p.z, 0, -20000, 20000), rx: num(p.rx, 0, -180, 180), ry: num(p.ry, 0, -180, 180), rz: num(p.rz, 0, -180, 180),
-  color: hex(p.color) || c.ply, ...(p.hw && { hw: true }), ...(ROLES.includes(p.role) && { role: p.role }) });
+  color: hex(p.color) || c.ply, ...(p.hw && { hw: true }), ...(['round', 'soft', 'cylinder', 'pot', 'shade'].includes(p.profile) && { profile: p.profile }), ...(ROLES.includes(p.role) && { role: p.role }) });
 
 // 부품 회전: rx·ry·rz(도)를 부품 중심 기준으로 적용. x,y,z는 돌리기 전 상자의 최소 모서리 그대로다
 export function rotOf(p) { // 오일러 XYZ 회전 행렬(행 우선). three.js 기본 순서와 같아 mesh.rotation에 그대로 넣으면 일치한다
@@ -417,7 +486,11 @@ export function cutList(parts) { // 세 치수를 큰 순으로 길이·폭·두
   return { rows, area: rows.reduce((s, r) => s + (r.T <= 40 ? r.L * r.W * r.n / 1e6 : 0), 0) };
 }
 export const colorName = v => COLORS.find(x => x[1] === v)?.[0] || v;
-export function buyList(parts) { // 사서 쓰는 것 → [{ name, spec, n }]: hw 부품, 경첩, 서랍 레일
+export function buyList(parts, def) { // 사서 쓰는 것 → [{ name, spec, n }]: hw 부품, 경첩, 서랍 레일
+  if (KINDS[def?.kind]?.ready) { // 모양을 나타내는 잎·줄기 등을 따로 주문하지 않는다
+    const { W, D, H } = paramsOf(def);
+    return [{ name: def.name, spec: [W, D, H].join('×'), n: 1 }];
+  }
   const m = new Map(), add = (name, spec, n = 1) => { const k = name + '|' + spec, r = m.get(k) || { name, spec, n: 0 }; r.n += n; m.set(k, r); };
   for (const p of parts) if (p.hw) add(p.name.replace(/\s*\d+$/, ''), [p.w, p.d, p.h].sort((a, b) => b - a).join('×')); // 큰 치수부터: 세운 손잡이와 눕힌 손잡이가 한 줄
   for (const p of parts) if (p.role === 'doorL' || p.role === 'doorR') add('경첩', '', p.h <= 900 ? 2 : p.h <= 1600 ? 3 : p.h <= 2000 ? 4 : 5); // 문 높이 기준 어림
@@ -610,10 +683,10 @@ export function adopt(library, p) {
 }
 // 규격 가구 { name, kind, params } → 공용 목록의 가구. sanitize가 만드는 모양(키 순서·채운 params)과 같게 만들어 견준다
 const defOfEntry = ({ name, kind, params }) => ({ id: uid(), name, kind, params: paramsOf({ kind, params }) });
-export const findDef = (library, e) => { const d = defOfEntry(e); return library.find(x => same(x, d)); }; // 내용이 같은 가구(없으면 undefined)
+export const findDef = (library, e) => { const d = defOfEntry(e); return library.find(x => x.name === d.name && same(x, d)); }; // 내용이 같은 가구(없으면 undefined)
 export function useDef(library, e) { return findDef(library, e) || library[library.push(defOfEntry(e)) - 1]; } // 있으면 그것, 없으면 새 id로 넣는다
 /* ---------- 저장본 = 전체 백업 파일: { v, cur, library, projects(방마다 library 없음), cut } ---------- */
-export const VER = 4; // 저장본 형식 버전(3: 방에 blocks·bg, 4: room.parts와 개구부의 at·절대 pos, 안쪽 벽 walls). 더 큰 v는 더 새 앱이 쓴 것이라 읽지 않는다
+export const VER = 5; // 저장본 형식 버전(3: 방에 blocks·bg, 4: room.parts와 개구부의 at·절대 pos, 안쪽 벽 walls, 5: 기성 가구·소품 생성기). 더 큰 v는 더 새 앱이 쓴 것이라 읽지 않는다
 export const dumpStore = s => JSON.stringify({ v: VER, ...s, projects: s.projects.map(({ library, ...p }) => p) });
 export function readStore(s) { // 저장본·전체 백업(v1: v 없음, 방마다 library) → { cur, library, projects, cut }. 더 새 버전이면 { newer: true }, 못 읽으면 null
   if (s?.v > VER) return { newer: true };

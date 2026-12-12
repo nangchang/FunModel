@@ -3,7 +3,7 @@
   "short_name": "FunModel",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#e9edf1",
-  "theme_color": "#e9edf1",
+  "background_color": "#f5f6fa",
+  "theme_color": "#f5f6fa",
   "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }]
 }

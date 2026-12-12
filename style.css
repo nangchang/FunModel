@@ -46,7 +46,7 @@ header .brand::after, .history::after { content: ""; width: 1px; height: 22px; b
 .modes { background: none; }
 .modes button { min-height: 38px; }
 .modes button.on { background: var(--accent-soft); box-shadow: none; }
-.exp { padding-inline: 16px; font-size: 14px; min-height: 40px; }
+.exp { padding-inline: 16px; font-size: 14px; min-height: 40px; white-space: nowrap; }
 .help span, body:is(:has(#start[open]), .viewing) :is(.edit, #panel), body:is(:has(#start[open]), .viewing) .brand::after { display: none; }
 body:has(#start[open]) .help span { display: inline; }
 body:has(#start[open]) .views, .modes { position: absolute; left: 50%; translate: -50% 0; }
@@ -62,11 +62,11 @@ body:has(#start[open]) .views, .modes { position: absolute; left: 50%; translate
   .brand img { width: 28px; }
   .room { padding-inline: 4px; max-width: 12vw; }
   .modes button, .views button { padding-inline: 8px; gap: 5px; }
+  .modes .ico { display: none; }
   .exp { padding: 6px 10px; }
 }
 @media (max-width: 850px) {
   body:not(:has(#start[open])) .brand { font-size: 0; gap: 0; }
-  .modes .ico { display: none; }
 }
 @media (max-width: 690px) {
   header { padding: max(9px, env(safe-area-inset-top)) 12px 9px; flex-wrap: wrap; gap: 6px; }
@@ -126,6 +126,11 @@ body:has([data-v=plan].on) .guide, body:has(#hud .chip) .guide { display: none; 
 .chip.ok { background: var(--surface); border: 1px solid var(--line); }
 .bad, #pbody [role=alert], #menu [role=alert] { background: var(--bad-soft); color: var(--bad); }
 [role=alert]:is(p) { margin: 0; padding: 12px; border-radius: 10px; }
+#labels div.roomLabel { max-width: 35%; overflow: hidden; text-overflow: ellipsis; padding: 3px 8px; font-size: 13px; font-weight: 600; color: var(--ink); border-color: var(--line); }
+#labels div.roomLabel.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#labels div.roomLabel.bad { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+#hud.empty { inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; padding: 12px; }
+#hud.empty p { margin: 6px 0 16px; color: var(--muted); font-size: 13px; }
 
 /* 휴대폰은 접히는 아래 패널, 데스크톱과 가로로 긴 화면은 오른쪽 패널 */
 #panel { grid-row: 3; display: flex; flex-direction: column; min-height: 0; height: 46dvh; /* 고정: 가구를 고를 때 화면 크기가 바뀌면 손가락 밑 그림이 움직인다 */
@@ -210,6 +215,9 @@ h3 { font-size: 14px; }
 .list button.on { background: var(--accent-soft); color: var(--accent); }
 .list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list small { font-size: 11px; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; }
+.join { display: flex; align-items: center; gap: 6px; padding: 6px 0; font-size: 13px; color: var(--accent); }
+.join span { flex: 1; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.join small { display: block; color: var(--muted); font-variant-numeric: tabular-nums; }
 i.dot { flex: none; display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; border: 1px solid rgb(0 0 0 / .2); vertical-align: -1px; }
 
 .cut { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -221,7 +229,7 @@ dialog { border: 1px solid var(--line); border-radius: 20px; padding: 24px; back
 dialog::backdrop { background: rgb(22 25 46 / .32); backdrop-filter: blur(4px); }
 #menu { width: min(440px, calc(100vw - 24px)); max-height: 88dvh; }
 @media (max-width: 480px) { #menu { padding: 18px; } }
-#menu > div, #start form { display: flex; flex-direction: column; gap: 12px; }
+#menu > div, #menu > form, #start form { display: flex; flex-direction: column; gap: 12px; }
 #menu h3 { margin-top: 6px; }
 #menu .row .btn { flex: 1 0 auto; max-width: 100%; }
 #menu .list { flex-shrink: 0; }

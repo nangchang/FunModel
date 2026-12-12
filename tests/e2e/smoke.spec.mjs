@@ -271,6 +271,19 @@ async function largeStore(page) {
   return count;
 }
 
+async function openRoomTabs(page, context) {
+  // Firefox에서 각 탭이 앞에 있을 때 방 탭을 클릭하고 패널이 그려질 때까지 기다린다.
+  const openRoom = async p => {
+    await p.locator('[data-a=tab][data-k=tab][data-v=room]').click();
+    await expect(p.locator('[data-f="proj.name"]')).toBeVisible();
+  };
+  await openRoom(page);
+  const other = await context.newPage();
+  await other.goto('/');
+  await openRoom(other);
+  return other;
+}
+
 for (const large of [false, true]) test(`탭 간 저장: ${large ? '큰 저장본의 ' : ''}두 편집을 마친 즉시 떠나도 새 탭에서 두 방 이름을 복구한다`, { tag: '@storage' }, async ({ page, context }) => {
   await example(page);
   await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
@@ -286,9 +299,7 @@ for (const large of [false, true]) test(`탭 간 저장: ${large ? '큰 저장�
   });
   const original = await state();
   expect(new Set(original.images.filter(Boolean)).size).toBe(large ? count : 0);
-  const other = await context.newPage();
-  await other.goto('/');
-  await Promise.all([page, other].map(p => p.locator('[data-a=tab][data-k=tab][data-v=room]').click()));
+  const other = await openRoomTabs(page, context);
   // 세 번째 탭의 실제 읽기·쓰기 트랜잭션이 끝나기 전에는 두 편집 탭 모두 보류본 쓰기를 완료할 수 없다.
   const blocker = await context.newPage(); await blocker.goto('/');
   await blocker.waitForFunction(() => !!window.app);
@@ -333,10 +344,8 @@ for (const large of [false, true]) test(`탭 간 저장: ${large ? '큰 저장�
 test('탭 간 저장: 자동 저장이 겹친 뒤 편집을 계속해도 탭 하나에 최신 사본 하나만 남는다', { tag: '@storage' }, async ({ page, context }) => {
   await example(page);
   await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
-  const other = await context.newPage();
-  await other.goto('/');
+  const other = await openRoomTabs(page, context);
   const tabs = [page, other], names = ['첫 편집', '둘째 편집'];
-  await Promise.all(tabs.map(p => p.locator('[data-a=tab][data-k=tab][data-v=room]').click()));
   const rename = async (p, name) => { const el = p.locator('[data-f="proj.name"]'); await el.fill(name); await el.press('Tab'); };
   await Promise.all(tabs.map((p, i) => rename(p, names[i])));
   await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k)).projects[0].name, KEY)).not.toBe('침실 예시');

@@ -155,6 +155,7 @@ function load() {
 let largeSource = null;
 const store = load();
 if (!store.houses) M.initHouses(store);
+store.kits ||= []; // 부품 보관함(묶음이 없는 저장본에는 키가 없다)
 if (largeSource && !location.hash.startsWith('#room=')) await prepareAnchor(largeSource);
 largeSource = null;
 if (locked) window.fmBar?.('지금은 저장되지 않습니다', '이 저장본은 더 새 버전에서 만들었습니다. 새로 고침하세요(예전 화면이 캐시에 남았을 수 있습니다).', true); // index.html의 오류 안내 막대
@@ -862,10 +863,13 @@ function designPanel() {
         ${fld('왼쪽에서 x', 'part.x', p.x, 'mm', '')}${fld('바닥에서 y', 'part.y', p.y)}${fld('뒤에서 z', 'part.z', p.z, 'mm', '')}
         ${fld('앞뒤 기울기', 'part.rx', p.rx, '°', -180)}${fld('수평 회전', 'part.ry', p.ry, '°', -180)}${fld('좌우 기울기', 'part.rz', p.rz, '°', -180)}${colorFld('재료', 'part.color', p.color)}</div>
         <div class="row"><span class="hint">90° 돌리기</span>${[['wd', '가로↔깊이'], ['wh', '가로↔높이'], ['dh', '깊이↔높이']].map(([v, t]) => btn(t, 'turnPart', `data-v="${v}"`)).join('')}</div>
-        <p class="hint">화면의 화살표를 끌어도 옮겨집니다. 다른 부품의 면 가까이 가면 붙습니다. 화면 왼쪽 위에서 '회전'으로 바꾸면 고리를 끌어 5° 단위로 돌립니다(부품 중심 기준).</p>` : '<p class="hint">부품을 누르면 치수와 위치를 고칠 수 있습니다.</p>'}`
+        <p class="hint">화면의 화살표를 끌어도 옮겨집니다. 다른 부품의 면 가까이 가면 붙습니다. 화면 왼쪽 위에서 '회전'으로 바꾸면 고리를 끌어 5° 단위로 돌립니다(부품 중심 기준).</p>` : '<p class="hint">부품을 누르면 치수와 위치를 고칠 수 있습니다.</p>'}
+      <h3>부품 보관함</h3><div class="cards">${store.kits.map(k => `<div class="card"><button data-a="useKit" data-kit="${esc(k.id)}"><b>${esc(k.name)}</b><small>부품 ${k.parts.length}개 · ${size(M.bounds(k.parts))}</small></button><button class="ib mini" data-a="delKit" data-kit="${esc(k.id)}" aria-label="${esc(k.name)} 묶음 삭제" title="보관함에서 삭제">${icon('close')}</button></div>`).join('')}</div>
+      <div class="row">${btn('부품 묶음 저장', 'saveKit')}</div>
+      <p class="hint">다리 세트나 서랍 한 칸처럼 다시 쓸 부품을 묶음으로 보관합니다. 모든 가구가 함께 쓰고, 묶음을 누르면 이 가구 맨 위에 사본이 놓입니다.</p>`
     : `<div class="grid">${(pv => M.KINDS[d.kind].fields.map(f => (f.color ? colorFld(f.label, 'param.' + f.k, pv[f.k]) : fld(f.label, 'param.' + f.k, pv[f.k], f.unit, f.min))).join(''))(M.paramsOf(d))}</div>
       <p class="hint">${M.KINDS[d.kind].ready ? '기성품의 크기와 색을 조절할 수 있습니다. 간섭 판정과 도면, DAE에는 부품을 감싸는 상자를 씁니다.' : `부품 ${parts.length}개가 치수에서 자동으로 만들어집니다.`} 부품을 하나씩 고치려면 직접 편집으로 바꾸세요. 바꾼 뒤에는 치수 폼을 쓸 수 없습니다(되돌리기는 가능).</p>
-      <div class="row">${btn('부품 직접 편집으로 전환', 'toCustom', issue ? 'disabled' : '')}</div>`;
+      <div class="row">${btn('부품 직접 편집으로 전환', 'toCustom', issue ? 'disabled' : '')}${btn('부품 묶음 저장', 'saveKit', issue ? 'disabled' : '')}</div>`;
   const cut = () => { const { rows, area } = M.cutList(parts), buy = M.buyList(parts, d), groups = M.nest(rows, store.cut); return `<table class="cut"><tr><th>부품</th><th>길이</th><th>폭</th><th>두께</th><th>수량</th></tr>
     ${rows.map(r => `<tr><td><i class="dot" style="background:${r.color}"></i>${esc(r.name)}</td><td>${r.L}</td><td>${r.W}</td><td>${r.T}</td><td>${r.n}</td></tr>`).join('')}</table>
     ${buy.length ? `<table class="cut"><tr><th>구매품</th><th>규격</th><th>수량</th></tr>${buy.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.spec)}</td><td>${r.n}</td></tr>`).join('')}</table>` : ''}
@@ -890,10 +894,10 @@ const thumbnails = new IntersectionObserver(entries => {
   for (const { target, isIntersecting } of entries) {
     if (!isIntersecting || !target.isConnected) continue;
     thumbnails.unobserve(target);
-    const { id, i, v } = target.dataset;
-    const def = id ? proj.library.find(d => d.id === id) : v ? templates.find(d => d.kind === v) : CATALOG[i];
+    const { id, i, v, kit } = target.dataset;
+    const def = kit ? store.kits.find(k => k.id === kit) : id ? proj.library.find(d => d.id === id) : v ? templates.find(d => d.kind === v) : CATALOG[i];
     if (!def) continue;
-    const parts = M.partsOf(def);
+    const parts = kit ? def.parts : M.partsOf(def);
     if (!previews.has(parts)) {
       const b = M.bounds(parts), group = new THREE.Group();
       for (const p of parts) group.add(box(p, p.color));
@@ -1139,6 +1143,33 @@ const ACT = {
   dupPart: () => commit(() => { const p = M.part({ ...selPart(), id: M.uid(), x: selPart().x + 50 }); curDef().parts.push(p); ui.partId = p.id; }),
   turnPart: d => commit(() => { const p = selPart(), [a, b] = d.v; [p[a], p[b]] = [p[b], p[a]]; }), // 90° 회전 = 두 치수 맞바꾸기. 최소 모서리는 그대로
   delPart: () => commit(() => { const d = curDef(); d.parts = d.parts.filter(p => p.id !== ui.partId); ui.partId = null; }),
+  // 부품 보관함(store.kits): 공구 설정처럼 방 밖에 있어 되돌리기 기록에 들지 않는다. 가구에 넣는 것만 commit
+  saveKit: productionAction(d => {
+    const parts = M.partsOf(d), sel = selPart();
+    menu.innerHTML = `<form>${menuTitle('부품 묶음 저장')}
+      <label class="fld"><span>묶음 이름</span><input name="kit" maxlength="60" required value="${esc(sel?.name ?? d.name)}"></label>
+      <div class="list">${parts.map(p => `<label><input type="checkbox" name="part" value="${esc(p.id)}"${!sel || p === sel ? ' checked' : ''}><i class="dot" style="background:${p.color}"></i><span>${esc(p.name)}</span><small>${p.w} × ${p.d} × ${p.h}</small></label>`).join('')}</div>
+      <p class="hint">고른 부품을 서로의 위치 그대로 한 묶음으로 보관합니다. 직접 만든 가구의 부품 탭 '부품 보관함'에서 불러옵니다.</p>
+      <div class="row"><button class="btn pri">저장</button><button type="button" class="btn all">모두 선택/해제</button><button type="button" class="btn" data-a="close">취소</button></div></form>`;
+    const form = menu.querySelector('form'), boxes = [...form.querySelectorAll('[name=part]')];
+    form.querySelector('.all').onclick = () => { const on = boxes.some(b => !b.checked); for (const b of boxes) b.checked = on; boxes[0].setCustomValidity(''); };
+    form.onchange = () => boxes[0].setCustomValidity('');
+    form.onsubmit = e => {
+      e.preventDefault();
+      const ids = new Set(boxes.filter(b => b.checked).map(b => b.value));
+      if (!ids.size) { boxes[0].setCustomValidity('저장할 부품을 고르세요.'); return boxes[0].reportValidity(); }
+      const kit = M.kitOf(form.elements.kit.value.trim(), parts.filter(p => ids.has(p.id)));
+      store.kits.push(kit); menu.close(); save(); renderPanel(); toast(`"${kit.name}" 묶음을 보관함에 저장했습니다`);
+    };
+    menu.showModal(); form.elements.kit.select();
+  }),
+  useKit: d => { const k = store.kits.find(k => k.id === d.kit); if (k && curDef()?.kind === 'custom') commit(() => { const def = curDef(), ps = M.kitParts(k, def.parts); def.parts.push(...ps); ui.partId = ps[0].id; }); },
+  delKit: d => { // 방 삭제처럼 바로 지우고 알림에서 되살린다
+    const i = store.kits.findIndex(k => k.id === d.kit), put = () => { save(); renderPanel(); };
+    if (i < 0) return;
+    const [gone] = store.kits.splice(i, 1);
+    put(); toast(`"${gone.name}" 묶음을 지웠습니다`, () => { store.kits.splice(Math.min(i, store.kits.length), 0, gone); put(); });
+  },
   // 헤더 대화상자
   help: () => {
     menu.innerHTML = `<div>${menuTitle('사용 방법')}
@@ -1255,13 +1286,13 @@ $('#file').addEventListener('change', async e => {
   } catch { /* 아래에서 알림 */ }
   if (all) { // 지우지 않고 더한다. 되돌리기 기록은 비운다(지난 기록으로 돌아가면 새로 합친 가구가 공용 목록에서 빠진다)
     const count = () => store.houses.reduce((n, h) => n + h.floors.length, 0);
-    const before = store.openWalls?.length || 0, homes = store.houses.length, levels = count();
+    const before = store.openWalls?.length || 0, homes = store.houses.length, levels = count(), kits = store.kits.length;
     const n = M.mergeStore(store, all), opened = (store.openWalls?.length || 0) - before;
     if (isHouse()) {
       if (store.houses.length > homes) store.houseId = store.houses.find(h => h.id === all.houseId)?.id || store.houses[homes].id;
       hist.undo = []; hist.redo = []; setLevelRoom(); refresh(); fit();
     } else openProject(proj);
-    const added = [store.houses.length > homes && `집 ${store.houses.length - homes}개`, count() > levels && `층 ${count() - levels}개`, n && `방 ${n}개`, opened && `개방한 구간 ${opened}곳`].filter(Boolean);
+    const added = [store.houses.length > homes && `집 ${store.houses.length - homes}개`, count() > levels && `층 ${count() - levels}개`, n && `방 ${n}개`, store.kits.length > kits && `부품 묶음 ${store.kits.length - kits}개`, opened && `개방한 구간 ${opened}곳`].filter(Boolean);
     return toast(added.length ? added.join(' · ') + (opened ? '을' : '를') + ' 불러왔습니다' : '새로 더할 방이 없습니다');
   }
   if (!p) return toast('읽을 수 없는 파일입니다');

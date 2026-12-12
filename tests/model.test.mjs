@@ -192,6 +192,33 @@ test('전체 백업: 직렬화→읽기 왕복, 두 번 합쳐도 그대로, id�
   assert.equal(M.mergeStore(s, other()), 0, '새 id로 더한 방도 다시 더하지 않는다');
 });
 
+test('부품 보관함: 고른 부품을 묶음으로 저장해 다른 가구에 넣고, 백업으로 오간다', () => {
+  const parts = [M.part({ name: '옆판', x: 300, y: 100, z: 50, w: 18, d: 400, h: 600 }), M.part({ name: '손잡이', x: 500, y: 400, z: 450, w: 100, d: 20, h: 20, hw: true, role: 'drawer' })];
+  const kit = M.kitOf('서랍', parts);
+  assert.deepEqual(kit.parts.map(p => [p.x, p.y, p.z]), [[0, 0, 0], [200, 300, 400]], '상대 위치만 남는다');
+  assert.deepEqual([kit.name, kit.parts[1].hw, kit.parts[1].role, kit.parts[0].id !== parts[0].id], ['서랍', true, 'drawer', true], '구매품·역할 표시는 남고 id는 새로');
+  const added = M.kitParts(kit, [M.part({ w: 600, d: 300, h: 18, y: 700 })]);
+  assert.deepEqual(added.map(p => [p.x, p.y, p.z]), [[0, 718, 0], [200, 1018, 400]], '있는 부품 위에 올린다');
+  assert.deepEqual(M.kitParts(kit, []).map(p => p.y), [0, 300], '빈 가구에는 바닥부터');
+  assert.ok(added.every((p, i) => p.id !== kit.parts[i].id), '넣을 때마다 새 id');
+  const turned = M.kitOf('돌린 것', [M.part({ y: 100, w: 18, d: 18, h: 600, rx: 90 }), M.part({ y: 150, h: 20 })]); // 눕힌 부품은 감싸는 상자의 바닥(391)이 y(100)보다 높다
+  assert.deepEqual(turned.parts.map(p => p.y), [0, 50], '돌린 부품이 있어도 서로의 높이 차는 그대로');
+  assert.deepEqual(M.kitParts(turned, [M.part({ h: 18 })]).map(p => p.y), [0, 50], '묶음의 바닥이 이미 위에 있으면 내리지 않는다');
+  // 저장본 왕복·검증·합치기
+  const a = example(), s = { cur: a.id, library: a.library, projects: [a], cut: M.cutOpts(), kits: [kit] }, read = () => M.readStore(JSON.parse(M.dumpStore(s)));
+  assert.deepEqual(read().kits, [kit]);
+  assert.equal('kits' in M.readStore({ v: 7, projects: [example()] }), false, '예전 저장본에는 키가 없다');
+  assert.deepEqual(M.kitList([null, { name: '빈 묶음', parts: [] }, { parts: [{ w: 1e9 }, 'x'] }]).map(k => [k.name, k.parts.length, k.parts[0].w]), [['부품 묶음', 1, 20000]]);
+  M.mergeStore(s, read());
+  assert.equal(s.kits.length, 1, '같은 묶음은 다시 더하지 않는다');
+  const other = read(); other.kits[0].name = '다른 서랍';
+  M.mergeStore(s, other);
+  assert.deepEqual([s.kits.length, s.kits[1].name, s.kits[1].id !== kit.id], [2, '다른 서랍', true], 'id만 겹치고 내용이 다르면 새 id');
+  const bare = { library: [], projects: [], cut: M.cutOpts() };
+  M.mergeStore(bare, read());
+  assert.equal(bare.kits.length, 2, '묶음이 없던 저장본에도 더한다');
+});
+
 test('부품 회전: 감싸는 상자, 가구 치수, DAE 꼭짓점·면 방향', () => {
   const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-6, `${a} ≠ ${b}`));
   const board = { name: '판', w: 100, d: 20, h: 10, x: 0, y: 0, z: 0, color: '#ffffff' };

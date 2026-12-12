@@ -154,7 +154,7 @@ h3 { font-size: 14px; }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 #pbody > .tabs:first-child { position: sticky; top: 0; z-index: 1; background: var(--surface); box-shadow: 0 -24px var(--surface); }
 .chips { display: flex; flex-wrap: wrap; gap: 7px; }
-.chips button { border-radius: 8px; padding: 6px 12px; background: var(--chip); color: var(--muted); font-size: 13px; }
+.chips button { border-radius: 8px; padding: 6px 8px; background: var(--chip); color: var(--muted); font-size: 13px; }
 .chips button.on { background: var(--accent); color: var(--on-accent); }
 .search { position: relative; }
 .search .ico { position: absolute; top: calc(50% - 9px); left: 13px; color: var(--muted); }

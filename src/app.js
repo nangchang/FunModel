@@ -259,6 +259,13 @@ Object.assign(controls, { zoomToCursor: true, minDistance: 300, maxDistance: 600
 const gizmo = new TransformControls(camera, canvas); gizmo.setRotationSnap(5 * M.DEG); scene.add(gizmo.getHelper());
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), EDGE = new THREE.EdgesGeometry(BOX), mats = {};
+// 소품의 곡면은 치수 상자 안에 그린다. 선택 테두리·간섭·도면·DAE는 기존의 부품 상자를 쓴다.
+const profiles = { round: new THREE.SphereGeometry(.5, 24, 16), cylinder: new THREE.CylinderGeometry(.5, .5, 1, 24),
+  shade: new THREE.CylinderGeometry(.33, .5, 1, 24), pot: new THREE.CylinderGeometry(.5, .39, 1, 24) };
+profiles.soft = profiles.round.clone();
+const fabric = profiles.soft.attributes.position.array;
+for (let i = 0; i < fabric.length; i++) fabric[i] = Math.sign(fabric[i]) * (Math.abs(fabric[i]) * 2) ** .28 / 2;
+profiles.soft.computeVertexNormals();
 const mat = c => (mats[c] ||= new THREE.MeshLambertMaterial({ color: c, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
 const GLASS = new THREE.MeshLambertMaterial({ color: 0x9fd0ea, transparent: true, opacity: .45 });
 const WALK = new THREE.MeshBasicMaterial({ color: 0xe03b3b, transparent: true, opacity: .4, depthWrite: false, side: THREE.DoubleSide }); // 통로 보기: 닿지 않는 바닥
@@ -274,7 +281,7 @@ function outline(b, m) { // b = {x,y,z,w,h,d} 최소 모서리 기준
   return l;
 }
 function box(b, color, edge = L.edge) {
-  const m = new THREE.Mesh(BOX, color.isMaterial ? color : mat(color)), e = outline(b, edge);
+  const m = new THREE.Mesh(profiles[b.profile] || BOX, color.isMaterial ? color : mat(color)), e = outline(b, b.profile && edge === L.edge ? L.none : edge);
   m.castShadow = m.receiveShadow = sun.castShadow && !m.material.transparent;
   m.scale.copy(e.scale); m.position.copy(e.position); e.scale.setScalar(1); e.position.setScalar(0); m.add(e);
   m.rotation.set((b.rx || 0) * M.DEG, (b.ry || 0) * M.DEG, (b.rz || 0) * M.DEG); // 부품 회전(중심 기준, 오일러 XYZ = model.rotOf)
@@ -315,13 +322,12 @@ function floorBox(c) {
 }
 // 첫 화면의 3D 침실에만 소품을 그린다. 편집·평면도·내보내기는 실제 부품만 쓴다.
 function dressExample() {
-  const soft = new THREE.SphereGeometry(1, 24, 16), leaf = soft.clone(), pot = new THREE.CylinderGeometry(1, .78, 1, 24);
-  const v = soft.attributes.position;
-  for (let i = 0; i < v.array.length; i++) v.array[i] = Math.sign(v.array[i]) * Math.abs(v.array[i]) ** .28;
-  soft.computeVertexNormals(); tmp.push(soft, leaf, pot);
+  const { soft, round: leaf, pot } = profiles;
   const put = (geo, color, x, y, z, w, h, d) => {
     const m = new THREE.Mesh(geo, mat(color));
-    m.position.set(x, y, z); m.scale.set(w, h, d); m.castShadow = m.receiveShadow = true; world.add(m); return m;
+    m.position.set(x, y, z); m.scale.set(w, h, d);
+    if (geo !== BOX) m.scale.multiply(new THREE.Vector3(2, geo === pot ? 1 : 2, 2));
+    m.castShadow = m.receiveShadow = true; world.add(m); return m;
   };
   // 침구, 러그 끝단
   put(soft, '#8ca6d0', 1500, 495, 1400, 826, 127, 745);
@@ -603,7 +609,7 @@ const tabs = (k, list, cls = 'tabs') => `<nav class="${cls}">${list.map(([v, t])
 const head = (title, sub, why) => `<div class="head"><h2>${esc(title)}</h2><small>${sub}</small>${why ? `<span class="pill bad">${why}</span>` : ''}<button class="ib x" data-a="desel" aria-label="선택 해제">${icon('close')}</button></div>`;
 
 // 가구 검색: 글자마다 [data-n](소문자 이름)을 숨기기만 하고 패널은 다시 그리지 않는다(입력 포커스·한글 조합이 끊기지 않게). 다시 그린 뒤에도 같은 필터를 건다
-const search = `<div class="search">${icon('search')}<input type="search" class="q" placeholder="가구 이름 검색" aria-label="가구 이름 검색" maxlength="60"></div>`;
+const search = `<div class="search">${icon('search')}<input type="search" class="q" placeholder="가구·소품 이름 검색" aria-label="가구·소품 이름 검색" maxlength="60"></div>`;
 const empty = '<p class="hint empty" role="status" hidden>조건에 맞는 가구가 없습니다.</p>';
 function filterQ() {
   const q = ui.q.trim().toLowerCase(), body = $('#pbody'), box = body.querySelector('.q');
@@ -643,7 +649,7 @@ function roomPanel() {
       ${['전체', '내 가구'].includes(ui.cat) ? `<div class="grp"><div class="row"><h3>내 가구</h3><button class="ib" data-n="" data-a="newDefUI">${icon('plus')}새 가구</button></div><div class="cards">${proj.library.map(d => `<div class="card" data-n="${esc(d.name.toLowerCase())}"><button data-a="add" data-id="${esc(d.id)}"><b>${esc(d.name)}</b><small>${size(M.bounds(M.partsOf(d)))}</small></button><button class="ib mini" data-a="mode" data-v="design" data-id="${esc(d.id)}" aria-label="${esc(d.name)} 설계" title="설계 수정">${icon('pencil')}</button></div>`).join('')}</div></div>` : ''}
       ${CATS.filter(c => ui.cat === '전체' || ui.cat === c).map(c => `<div class="grp"><h3>${c}</h3><div class="cards">${CATALOG.map((e, i) => e.cat === c && !M.findDef(proj.library, e) ? `<div class="card" data-n="${esc(e.name.toLowerCase())}"><button data-a="addCat" data-i="${i}"><b>${esc(e.name)}</b><small>${size(M.bounds(M.partsOf(e)))}</small></button></div>` : '').join('')}</div></div>`).join('')}
       ${empty}<p class="hint">가구 목록은 모든 방이 함께 씁니다(설계를 고치면 다른 방에 놓인 것도 바뀝니다). 가구를 누르면 방의 빈자리에 놓입니다. 놓인 가구는 눌러서 고른 뒤 끌어 옮깁니다(마우스는 바로 끌기).</p>
-      <p class="hint">규격 가구는 대표 치수입니다. 놓은 뒤 '설계 수정'에서 실제 제품 치수로 고치세요.</p>`,
+      <p class="hint">가구와 소품은 대표 치수입니다. '설계 수정'에서 실제 크기에 맞춰 보세요. 책상에 소품을 올리려면 두 물건이 겹치게 놓고 소품에서 '아래 가구 위에 올리기'를 누르세요.</p>`,
     room: () => `<div class="grid">${text('방 이름', 'proj.name', proj.name)}${room.parts.length > 1 ? '' : fld('가로', 'room.w', room.w) + fld('세로', 'room.d', room.d)}${fld('천장 높이', 'room.h', room.h)}
       ${sel('끌기 격자', 'room.snap', String(room.snap), [['0', '없음'], ['10', '10 mm'], ['50', '50 mm'], ['100', '100 mm']])}${colorFld('벽', 'room.wall', room.wall)}${colorFld('바닥', 'room.floor', room.floor)}</div>
       ${room.parts.length > 1 ? `<h3>방 조각</h3><div class="list">${room.parts.map((p, i) => `<button data-a="pick" data-t="part" data-id="${esc(p.id)}"><span>조각 ${i + 1}</span><small>${fmt(p.w)} × ${fmt(p.d)}</small></button>`).join('')}</div>` : ''}
@@ -684,9 +690,9 @@ function designPanel() {
         <div class="row"><span class="hint">90° 돌리기</span>${[['wd', '가로↔깊이'], ['wh', '가로↔높이'], ['dh', '깊이↔높이']].map(([v, t]) => btn(t, 'turnPart', `data-v="${v}"`)).join('')}</div>
         <p class="hint">화면의 화살표를 끌어도 옮겨집니다. 다른 부품의 면 가까이 가면 붙습니다. 화면 왼쪽 위에서 '회전'으로 바꾸면 고리를 끌어 5° 단위로 돌립니다(부품 중심 기준).</p>` : '<p class="hint">부품을 누르면 치수와 위치를 고칠 수 있습니다.</p>'}`
     : `<div class="grid">${(pv => M.KINDS[d.kind].fields.map(f => (f.color ? colorFld(f.label, 'param.' + f.k, pv[f.k]) : fld(f.label, 'param.' + f.k, pv[f.k], f.unit, f.min))).join(''))(M.paramsOf(d))}</div>
-      <p class="hint">부품 ${parts.length}개가 치수에서 자동으로 만들어집니다. 부품을 하나씩 고치려면 직접 편집으로 바꾸세요. 바꾼 뒤에는 치수 폼을 쓸 수 없습니다(되돌리기는 가능).</p>
+      <p class="hint">${M.KINDS[d.kind].ready ? '기성품의 크기와 색을 조절할 수 있습니다. 간섭 판정과 도면, DAE에는 부품을 감싸는 상자를 씁니다.' : `부품 ${parts.length}개가 치수에서 자동으로 만들어집니다.`} 부품을 하나씩 고치려면 직접 편집으로 바꾸세요. 바꾼 뒤에는 치수 폼을 쓸 수 없습니다(되돌리기는 가능).</p>
       <div class="row">${btn('부품 직접 편집으로 전환', 'toCustom', issue ? 'disabled' : '')}</div>`;
-  const cut = () => { const { rows, area } = M.cutList(parts), buy = M.buyList(parts), groups = M.nest(rows, store.cut); return `<table class="cut"><tr><th>부품</th><th>길이</th><th>폭</th><th>두께</th><th>수량</th></tr>
+  const cut = () => { const { rows, area } = M.cutList(parts), buy = M.buyList(parts, d), groups = M.nest(rows, store.cut); return `<table class="cut"><tr><th>부품</th><th>길이</th><th>폭</th><th>두께</th><th>수량</th></tr>
     ${rows.map(r => `<tr><td><i class="dot" style="background:${r.color}"></i>${esc(r.name)}</td><td>${r.L}</td><td>${r.W}</td><td>${r.T}</td><td>${r.n}</td></tr>`).join('')}</table>
     ${buy.length ? `<table class="cut"><tr><th>구매품</th><th>규격</th><th>수량</th></tr>${buy.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.spec)}</td><td>${r.n}</td></tr>`).join('')}</table>` : ''}
     <p class="hint">두께 40mm 이하 판재 면적 ${area.toFixed(2)} m². 원판 가장자리 다듬는 여유는 넣지 않았고, 손잡이·매트리스·방석은 구매 목록으로 뺐습니다. 경첩 수는 문 높이 기준 어림입니다.</p><div class="row">${btn('CSV로 저장', 'csv')}</div>
@@ -916,7 +922,7 @@ const ACT = {
     toast('벽·문·기둥 탭에서 문과 창을 넣어 보세요');
   },
   dae: () => { const d = designDef(); download((d || proj).name + '.dae', M.toDAE(M.exportNodes(proj, d)), 'model/vnd.collada+xml'); },
-  csv: productionAction(d => { const parts = M.partsOf(d); download(d.name + ' 재단목록.csv', '﻿' + M.cutCSV(M.cutList(parts).rows, M.buyList(parts)), 'text/csv'); }), // BOM: 엑셀 한글
+  csv: productionAction(d => { const parts = M.partsOf(d); download(d.name + ' 재단목록.csv', '﻿' + M.cutCSV(M.cutList(parts).rows, M.buyList(parts, d)), 'text/csv'); }), // BOM: 엑셀 한글
   nestSvg: productionAction(d => download(d.name + ' 판재배치.svg', M.nestSVG(M.nest(M.cutList(M.partsOf(d)).rows, store.cut), store.cut), 'image/svg+xml')),
   svg: () => { const d = curDef(); download(d.name + ' 도면.svg', M.drawingSVG(d), 'image/svg+xml'); },
   png: planPNG,

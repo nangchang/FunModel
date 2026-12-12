@@ -33,14 +33,15 @@ npm run test:e2e                                       # Chromium 전체 화면 
 - 가구 정의(def)는 두 종류: `KINDS`의 생성기(`kind` + `params`, `fields`가 폼·기본값·범위를 정함) 또는 `kind: 'custom'`(`parts` 직접 편집). `partsOf(def)`가 부품 목록을 준다.
 - `partsOf`는 `def.params` 객체를 키로 WeakMap 캐시한다. 치수를 바꿀 때는 params를 고치지 말고 새 객체로 갈아 끼운다(`d.params = { ...d.params, [k]: v }`).
 - 서랍 생성기와 `productionIssue(def)`는 `drawerLayout`의 몸통 치수 판정을 공유한다. 몸통이 들어가지 않는 치수도 저장·불러오기와 되돌리기가 가능하다. 제작 목록·CSV·판재 배치·부품 직접 편집 전환은 치수를 고친 뒤에 사용한다.
-- 부품의 선택 표시 두 가지: `hw`(사서 쓰는 것. 재단 목록에서 빠지고 구매 목록에 들어간다), `role`(`'doorL' | 'doorR' | 'drawer'`, L·R은 경첩 쪽). 생성기만 붙이고 `part()`는 허용 값만 남긴다. `buyList`가 이것으로 경첩·서랍 레일 수를 센다.
+- 부품의 선택 표시: `hw`(사서 쓰는 것. 재단 목록에서 빠지고 구매 목록에 들어간다), `role`(`'doorL' | 'doorR' | 'drawer'`, L·R은 경첩 쪽). 생성기만 붙이고 `part()`는 허용 값만 남긴다. `buyList`가 이것으로 경첩·서랍 레일 수를 센다.
+- 기성품 생성기(`KINDS[kind].ready`)는 치수에 비례하는 `hw` 부품으로 모양을 만들고, `buyList(parts, def)`에서 완제품 하나로 센다. 부품의 `profile`은 3D·미리보기용 곡면으로, 직접 편집 전환 때도 `part()`가 허용 값만 남긴다. 간섭·도면·DAE는 부품의 치수 상자를 쓴다.
 - 가구 목록(library)은 방과 따로 하나뿐이고 모든 방이 함께 쓴다. 메모리에서는 `store.library`와 지금 방의 `proj.library`가 같은 배열이다(`setProj`). 저장할 때는 방에서 library를 빼고 최상위에 한 번만 쓴다.
 - 다른 곳에서 온 목록(백업 파일, 가구만 내보낸 파일, v1 저장본)은 `adopt(library, p)`로 합친다. 내용이 같으면 있던 것을 쓰고, id만 겹치고 내용이 다르면 새 id를 주며 `p.items[].def`도 따라 바꾼다.
 - 규격 가구는 `useDef(library, entry)`로 공용 목록에 넣는다(내용이 같은 것이 있으면 그것, 없으면 새 id로 push). `findDef`는 찾기만 한다. 견주기는 `adopt`와 같은 `same`이라 sanitize가 만드는 모양(키 순서, 다 채운 params)으로 만들어 견준다. 목록에 이미 있는 규격 항목은 가구 탭에서 숨긴다.
 - `sanitize(raw)`가 유일한 검증 지점이다. 저장본·불러온 JSON뿐 아니라 매 변경 뒤에도 돈다. 새 필드를 추가하면 여기서 형태·범위를 맞춰야 저장·불러오기·되돌리기에서 살아남는다.
 - 방의 고정 요소 `proj.blocks = [{ id, x, z, w, d, h }]`(기둥·붙박이): 방 좌표의 축 정렬 상자, x,z = 최소 모서리, h = 바닥부터(기본 방 높이). `fixBlock`이 범위를 맞춘다. `wallBoxes(room, openings, blocks)`가 `kind: 'block'`(wall 없음)으로 덧붙여 벽과 같이 그리고 내보낸다.
 - 밑그림 `proj.bg = { src, ar, x, z, w, op }`(없으면 키가 없다): 줄인 그림의 data URL(png·jpeg·webp, `BGMAX` 이하), 세로/가로 비, 그림 왼쪽 위의 방 좌표, 그림 가로의 실제 mm, 불투명도. 소수를 유지한다(`real`). 축척·위치는 `bgScale`·`bgMove`. 공유 링크(`encodeShare`)에서는 뺀다.
-- 저장: localStorage `funmodel-v2`. 저장본 형식 `VER` = 4(3: blocks·bg, 4: room.parts와 개구부 at·절대 pos, 안쪽 벽 walls. 예전 앱이 새 필드를 지운 채 덮어쓰지 않게 올렸다. 없는 필드는 기본값이라 v 없음·2·3도 그대로 읽는다). 형식은 `dumpStore`(쓰기)·`readStore`(읽기, v1도 같은 경로)이고 이것이 곧 전체 백업 파일이다. 예전 `funmodel-v1`(방마다 목록)은 처음 열 때 읽어 합치고 원본은 그대로 둔다. 둘 다 없으면(`fresh`) 예시 방 위에 첫 화면 `<dialog id="start">`(방 치수로 시작 / 예시 둘러보기)를 띄우고, 닫힐 때까지 `flush`가 저장하지 않는다(`locked`와 따로).
+- 저장: localStorage `funmodel-v2`. 저장본 형식 `VER` = 5(3: blocks·bg, 4: room.parts와 개구부 at·절대 pos, 안쪽 벽 walls, 5: 기성품 생성기·부품 profile. 예전 앱이 새 필드를 지운 채 덮어쓰지 않게 올렸다. 없는 필드는 기본값이라 v 없음·2·3·4도 그대로 읽는다). 형식은 `dumpStore`(쓰기)·`readStore`(읽기, v1도 같은 경로)이고 이것이 곧 전체 백업 파일이다. 예전 `funmodel-v1`(방마다 목록)은 처음 열 때 읽어 합치고 원본은 그대로 둔다. 둘 다 없으면(`fresh`) 예시 방 위에 첫 화면 `<dialog id="start">`(방 치수로 시작 / 예시 둘러보기)를 띄우고, 닫힐 때까지 `flush`가 저장하지 않는다(`locked`와 따로).
 - 버전: 저장본의 `v`가 `VER`보다 크면(더 새 앱이 씀) 예시로 시작하고 `flush`가 저장하지 않는다(`locked`). 불러온 파일이면 거절한다. 저장본을 못 읽으면 예시로 덮어쓰기 전에 원문을 `funmodel-v2-bad`에 옮긴다.
 - 탭 간 저장은 편집한 탭만 한다. 주 저장본의 `rev`는 탭별 저장 순번이다. 편집이 끝나면 즉시 버전과 데이터를 IndexedDB `funmodel-v2-edits`에 기록하기 시작한다(WebKit은 pagehide에서 시작한 기록을 취소할 수 있다). 400ms 동안 변경을 모은 뒤 같은 readwrite 트랜잭션에서 기준본과 대조해 주 저장본에 반영한다. 다시 열 때도 보류본을 확인한다. IndexedDB가 제한되면 localStorage의 탭·순번별 키에 보관한다. 충돌 사본은 내보내기에서 전체 백업으로 내려받아 새로 고침 뒤 합칠 수 있다. 방·가구 단독 JSON에도 `v`를 쓰고, 무버전 파일도 읽는다.
 - 편집을 기록하는 도중 페이지를 떠나면 같은 순번의 보류본을 localStorage에도 쓴다. 큰 방은 미리 IndexedDB에 기준 원문을 보관한다. localStorage에 전체 사본이 들어가지 않으면 이 원문에서 바뀐 값만 남겨 다음에 열 때 복원한다. 열려 있는 탭이나 미복원 보류본이 참조하는 원문은 보존한다.

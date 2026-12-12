@@ -172,6 +172,7 @@ test('저장본 읽기: 버전 확인, v1, 방이 없으면 실패', () => {
   const r = M.readStore(v1);
   assert.deepEqual([r.cur, r.projects.length, r.library.length, r.projects[0].library === r.library], [p.id, 1, 11, true]);
   assert.equal(M.readStore({ ...JSON.parse(M.dumpStore(r)), v: 2 }).projects.length, 1, 'v 2');
+  assert.deepEqual(M.readStore({ ...JSON.parse(M.dumpStore(r)), v: 4 }), r, '기성품 추가 전 저장본');
   for (const bad of [null, 'x', {}, { v: 2, projects: [] }, { v: 2, projects: [null, { name: '방 없음' }] }]) assert.equal(M.readStore(bad), null, JSON.stringify(bad));
 });
 
@@ -351,13 +352,19 @@ test('문·서랍 열림 공간이 막혔는지 본다', () => {
 });
 
 test('규격 가구 목록: 개수, 이름, 분류, 생성기 범위 안의 치수', () => {
-  assert.ok(CATALOG.length >= 30 && CATALOG.length <= 50, String(CATALOG.length));
+  assert.ok(CATALOG.length >= 100, String(CATALOG.length));
+  assert.deepEqual(new Set(CATALOG.map(c => c.cat)), new Set(CATS));
   assert.equal(new Set(CATALOG.map(c => c.name)).size, CATALOG.length, '이름 중복 없음');
   for (const c of CATALOG) {
     assert.ok(CATS.includes(c.cat) && Object.hasOwn(M.KINDS, c.kind), c.name);
     const pv = M.paramsOf(c), parts = M.partsOf(c), b = M.bounds(parts);
     for (const [k, v] of Object.entries(c.params)) assert.equal(pv[k], v, `${c.name} ${k}`); // 범위 밖이면 paramsOf가 바꾼다
-    assert.ok(parts.length > 0 && [b.W, b.D, b.H].every(Number.isFinite), c.name);
+    assert.ok(parts.length > 0 && [b.W, b.D, b.H].every(n => Number.isFinite(n) && n > 0), c.name);
+    assert.equal(M.productionIssue(c), '', c.name);
+    for (const part of parts) {
+      assert.match(part.color, /^#[a-f0-9]{6}$/, c.name);
+      assert.ok([part.w, part.d, part.h].every(n => Number.isInteger(n) && n > 0), c.name);
+    }
   }
   assert.equal(M.paramsOf(CATALOG.find(c => c.name === '퀸 침대 (1500)')).W - 40, 1500, '침대 가로 = 매트리스 + 40');
 });
@@ -373,6 +380,42 @@ test('useDef: 규격 가구를 공용 목록에 한 번만 넣고, 저장·되�
   assert.equal(again.length, n + 1);
   assert.ok(M.findDef(lib, CATALOG.find(c => c.name === '3인 소파')), '예시 목록의 3인 소파와 내용이 같다');
   assert.equal(M.findDef(lib, { ...e, name: '세탁기' }), undefined, '이름이 다르면 다른 가구');
+});
+
+test('가구와 소품: 규격 목록 전체를 백업·복원한 뒤에도 치수와 부품, 공용 목록이 그대로다', () => {
+  const p = M.newProject('전체 목록', false, []);
+  for (const e of CATALOG) M.useDef(p.library, e);
+  const { library } = M.readStore(JSON.parse(M.dumpStore({ projects: [p], library: p.library })));
+  for (const e of CATALOG) assert.deepEqual(M.partsOf(M.useDef(library, e)), M.partsOf(e), e.name);
+  assert.deepEqual(library, p.library);
+});
+
+test('기성품: 최소 치수에서도 외곽을 지키고 직접 편집으로 바꿔도 곡면이 남는다', () => {
+  for (const [kind, k] of Object.entries(M.KINDS)) if (k.ready) {
+    const d = { kind, params: { W: 0, D: 0, H: 0 } }, { W, D, H } = M.paramsOf(d);
+    const parts = M.partsOf(d), b = M.bounds(parts);
+    assert.deepEqual([b.W, b.D, b.H], [W, D, H], kind);
+    for (const p of parts) assert.equal(M.part(p).profile, p.profile, p.name);
+  }
+  assert.equal(M.part({ profile: 'unknown' }).profile, undefined);
+});
+
+test('소품: 치수와 재료를 바꿔 책상에 올리고 공유해도 값과 배치가 유지된다', async () => {
+  const p = M.newProject('서재', false), lamp = M.useDef(p.library, CATALOG.find(e => e.name === '독서등'));
+  lamp.params = { ...lamp.params, W: 173, D: 309, H: 467, C: '#7262a0' };
+  const parts = M.partsOf(lamp), b = M.bounds(parts);
+  assert.deepEqual([b.W, b.D, b.H], [173, 309, 467]);
+  assert.ok(parts.some(q => q.color === '#7262a0'));
+  assert.deepEqual(M.cutList(parts).rows, []);
+  assert.deepEqual(M.buyList(parts, lamp), [{ name: '독서등', spec: '173×309×467', n: 1 }]);
+  p.items = [{ id: 'desk', def: defNamed(p, '책상').id, x: 1400, z: 1500, y: 0, rot: 0 },
+    { id: 'lamp', def: lamp.id, x: 1400, z: 1500, y: 730, rot: 90 }];
+  const copy = await M.decodeShare(await M.encodeShare(p));
+  assert.deepEqual(copy.items, p.items);
+  assert.deepEqual(M.partsOf(defNamed(copy, '독서등')), parts);
+  assert.equal(M.conflicts(copy).items.size, 0);
+  copy.items[1].y = 720;
+  assert.equal(M.conflicts(copy).items.get('lamp'), '겹침');
 });
 
 test('공유 링크: 왕복하면 배치·문·방 치수가 같고, 가구 목록에는 놓인 가구만 싣는다', async () => {

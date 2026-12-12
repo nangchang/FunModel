@@ -557,6 +557,7 @@ function setView() { // 평면 = 바로 위에서 보는 정사영(회전 잠금
 function go(mode, defId) { // defId: 생략 = 지금 것 유지, null = 새 가구 고르기 화면
   draft = null;
   if (isHouse() !== (mode === 'house')) {
+    if (isHouse()) setProj(M.sanitize({ ...proj, library: store.library })); // 집에서는 sanitize를 건너뛴다. 다른 방에서 지운 가구가 이 방에 남아 있을 수 있다
     hist.undo = []; hist.redo = []; $('#pbody').scrollTop = 0;
     if (mode === 'house') { ui.view = 'plan'; if (proj.home?.level === M.currentLevel(store)) ui.roomId = proj.id; }
   }

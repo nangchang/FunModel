@@ -190,7 +190,7 @@ export function partsOf(def) {
 }
 export const part = p => ({ id: str(p.id, uid()), name: str(p.name, '부품'), w: num(p.w, 100, 1, 20000), d: num(p.d, 100, 1, 20000), h: num(p.h, 100, 1, 20000),
   x: num(p.x, 0, -20000, 20000), y: num(p.y, 0, 0, 20000), z: num(p.z, 0, -20000, 20000), rx: num(p.rx, 0, -180, 180), ry: num(p.ry, 0, -180, 180), rz: num(p.rz, 0, -180, 180),
-  color: hex(p.color) || c.ply, ...(p.hw && { hw: true }), ...(['round', 'soft', 'cylinder', 'pot', 'shade'].includes(p.profile) && { profile: p.profile }), ...(ROLES.includes(p.role) && { role: p.role }) });
+  color: hex(p.color) || c.ply, ...(p.hw && { hw: true }), ...(['round', 'soft', 'cylinder', 'pot', 'shade'].includes(p.profile) && { profile: p.profile }), ...(ROLES.includes(p.role) && { role: p.role }), ...(p.g && typeof p.g === 'string' && { g: p.g.slice(0, 60) }) }); // g: 함께 움직이는 묶음(같은 값끼리)
 
 // 부품 회전: rx·ry·rz(도)를 부품 중심 기준으로 적용. x,y,z는 돌리기 전 상자의 최소 모서리 그대로다
 export function rotOf(p) { // 오일러 XYZ 회전 행렬(행 우선). three.js 기본 순서와 같아 mesh.rotation에 그대로 넣으면 일치한다
@@ -1033,21 +1033,23 @@ export function adopt(library, p) {
 const defOfEntry = ({ name, kind, params }) => ({ id: uid(), name, kind, params: paramsOf({ kind, params }) });
 export const findDef = (library, e) => { const d = defOfEntry(e); return library.find(x => x.name === d.name && same(x, d)); }; // 내용이 같은 가구(없으면 undefined)
 export function useDef(library, e) { return findDef(library, e) || library[library.push(defOfEntry(e)) - 1]; } // 있으면 그것, 없으면 새 id로 넣는다
-/* ---------- 부품 보관함: 따로 저장한 부품 묶음 { id, name, parts }. 가구 목록처럼 모든 가구가 함께 쓴다(저장본 최상위 kits) ---------- */
+/* ---------- 부품 보관함: 따로 저장한 부품 묶음 { id, name, kind: 'custom', parts }. 가구 목록처럼 모든 가구가 함께 쓴다(저장본 최상위 kits).
+   모양이 직접 만든 가구와 같아 partsOf·재단 목록·내보내기가 그대로 통하고, 화면이 가구처럼 열어 고친다 ---------- */
 // 고른 부품 → 묶음. 상대 위치만 남긴다: x·z는 감싸는 상자의 모서리, y는 가장 낮은 부품이 0(부품의 y는 음수가 될 수 없어 돌린 부품도 어긋나지 않게)
 export function kitOf(name, parts) {
   const b = bounds(parts), y0 = Math.min(...parts.map(p => p.y));
-  return { id: uid(), name: str(name, '부품 묶음'), parts: parts.map(p => part({ ...p, id: uid(), x: p.x - b.x0, y: p.y - y0, z: p.z - b.z0 })) };
+  return { id: uid(), name: str(name, '부품'), kind: 'custom', parts: parts.map(p => part({ ...p, id: uid(), g: 0, x: p.x - b.x0, y: p.y - y0, z: p.z - b.z0 })) }; // 가구 안의 묶음 표시(g)는 뺀다
 }
 // 묶음을 가구에 넣을 사본(새 id). 있는 부품 위에 올린다(＋ 부품과 같은 자리, 겹치지 않아 바로 보인다)
 export function kitParts(kit, parts) {
   const dy = parts.length ? Math.max(0, Math.round(bounds(parts).y1 - bounds(kit.parts).y0)) : 0;
-  return kit.parts.map(p => part({ ...p, id: uid(), y: p.y + dy }));
+  const g = kit.parts.length > 1 && uid(); // 넣은 부품들은 한 묶음(g)이라 화면에서 통째로 골라진다
+  return kit.parts.map(p => part({ ...p, id: uid(), y: p.y + dy, g }));
 }
 export const kitList = raw => (Array.isArray(raw) ? raw : []).filter(k => k && typeof k === 'object' && Array.isArray(k.parts)) // 저장본·백업의 kits. 부품이 없는 묶음은 뺀다
-  .map(k => ({ id: str(k.id, uid()), name: str(k.name, '부품 묶음'), parts: k.parts.filter(p => p && typeof p === 'object').map(part) })).filter(k => k.parts.length);
+  .map(k => ({ id: str(k.id, uid()), name: str(k.name, '부품'), kind: 'custom', parts: k.parts.filter(p => p && typeof p === 'object').map(part) })).filter(k => k.parts.length);
 /* ---------- 저장본 = 전체 백업 파일: { v, cur, library, projects(방마다 library 없음), houses, houseId, openWalls, cut, kits } ---------- */
-export const VER = 8; // 3: blocks·bg, 4: room.parts·개구부 at·walls, 5: 기성품 생성기·부품 profile과 home, 6: openWalls, 7: 집·층, 8: 부품 보관함 kits
+export const VER = 9; // 3: blocks·bg, 4: room.parts·개구부 at·walls, 5: 기성품 생성기·부품 profile과 home, 6: openWalls, 7: 집·층, 8: 부품 보관함 kits, 9: 부품의 묶음 표시 g
 export const dumpStore = s => JSON.stringify({ v: VER, ...s, projects: s.projects.map(({ library, ...p }) => p) });
 export function readStore(s) { // 저장본·전체 백업(v1: v 없음, 방마다 library) → { cur, library, projects, cut }. 더 새 버전이면 { newer: true }, 못 읽으면 null
   if (s?.v > VER) return { newer: true };

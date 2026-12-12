@@ -201,6 +201,13 @@ test('부품 보관함: 고른 부품을 묶음으로 저장해 다른 가구에
   assert.deepEqual(added.map(p => [p.x, p.y, p.z]), [[0, 718, 0], [200, 1018, 400]], '있는 부품 위에 올린다');
   assert.deepEqual(M.kitParts(kit, []).map(p => p.y), [0, 300], '빈 가구에는 바닥부터');
   assert.ok(added.every((p, i) => p.id !== kit.parts[i].id), '넣을 때마다 새 id');
+  // 묶음 표시 g: 넣은 부품끼리 같은 값이라 화면에서 통째로 골라진다. 보관함에는 남기지 않는다
+  assert.ok(added[0].g && added[0].g === added[1].g && M.kitParts(kit, [])[0].g !== added[0].g, '넣을 때마다 새 묶음');
+  assert.equal('g' in M.kitParts(M.kitOf('하나', parts.slice(0, 1)), [])[0], false, '부품 하나짜리는 묶지 않는다');
+  assert.ok(M.kitOf('다시', added).parts.every(p => !('g' in p)), '보관할 때는 묶음 표시를 뺀다');
+  assert.deepEqual([M.part({ g: 'a' }).g, 'g' in M.part({ g: 3 }), 'g' in M.part({ g: '' })], ['a', false, false], 'g는 빈 값이 아닌 문자열만');
+  const grouped = M.sanitize({ room: {}, library: [{ id: 'd', kind: 'custom', parts: added }], items: [] }).library[0].parts;
+  assert.deepEqual(grouped.map(p => p.g), added.map(p => p.g), 'sanitize를 거쳐도 묶음이 남는다');
   const turned = M.kitOf('돌린 것', [M.part({ y: 100, w: 18, d: 18, h: 600, rx: 90 }), M.part({ y: 150, h: 20 })]); // 눕힌 부품은 감싸는 상자의 바닥(391)이 y(100)보다 높다
   assert.deepEqual(turned.parts.map(p => p.y), [0, 50], '돌린 부품이 있어도 서로의 높이 차는 그대로');
   assert.deepEqual(M.kitParts(turned, [M.part({ h: 18 })]).map(p => p.y), [0, 50], '묶음의 바닥이 이미 위에 있으면 내리지 않는다');
@@ -208,7 +215,8 @@ test('부품 보관함: 고른 부품을 묶음으로 저장해 다른 가구에
   const a = example(), s = { cur: a.id, library: a.library, projects: [a], cut: M.cutOpts(), kits: [kit] }, read = () => M.readStore(JSON.parse(M.dumpStore(s)));
   assert.deepEqual(read().kits, [kit]);
   assert.equal('kits' in M.readStore({ v: 7, projects: [example()] }), false, '예전 저장본에는 키가 없다');
-  assert.deepEqual(M.kitList([null, { name: '빈 묶음', parts: [] }, { parts: [{ w: 1e9 }, 'x'] }]).map(k => [k.name, k.parts.length, k.parts[0].w]), [['부품 묶음', 1, 20000]]);
+  assert.deepEqual(M.kitList([null, { name: '빈 묶음', parts: [] }, { parts: [{ w: 1e9 }, 'x'] }]).map(k => [k.name, k.parts.length, k.parts[0].w]), [['부품', 1, 20000]]);
+  assert.deepEqual([kit.kind, M.partsOf(kit) === kit.parts, M.kitList([{ id: 'k', name: '예전', parts: [{}] }])[0].kind], ['custom', true, 'custom'], '묶음은 직접 만든 가구와 같은 모양이라 가구처럼 열어 고친다(kind 없는 예전 저장본도)');
   M.mergeStore(s, read());
   assert.equal(s.kits.length, 1, '같은 묶음은 다시 더하지 않는다');
   const other = read(); other.kits[0].name = '다른 서랍';

@@ -239,6 +239,7 @@ for (const editedFirst of [true, false]) test(`탭 간 저장: 편집한 탭을 
   await page.waitForFunction(k => !!localStorage.getItem(k), KEY);
   const other = await context.newPage();
   await other.goto('/');
+  await page.bringToFront();
   await page.locator('#pbody [data-a=add]').first().click();
   for (const p of editedFirst ? [page, other] : [other, page]) await p.goto('about:blank');
   await page.goto('/');
@@ -318,6 +319,7 @@ for (const large of [false, true]) test(`탭 간 저장: ${large ? '큰 저장�
   await Promise.all([editAndLeave(page, '첫 탭 이름'), editAndLeave(other, '둘째 탭 이름')]);
   await Promise.all([page, other].map(p => p.waitForURL('about:blank')));
   await blocker.close();
+  await page.bringToFront();
   await page.goto('/');
   await page.waitForFunction(() => !!window.app);
   await page.locator('[data-a=exports]').click();
@@ -352,12 +354,16 @@ test('탭 간 저장: 자동 저장이 겹친 뒤 편집을 계속해도 탭 하
   const mainName = await page.evaluate(k => JSON.parse(localStorage.getItem(k)).projects[0].name, KEY);
   const main = tabs[names.indexOf(mainName)], conflict = tabs[1 - names.indexOf(mainName)];
   await expect(conflict.locator('#toast')).toContainText('따로 보관');
+  await main.bringToFront();
   await main.locator('[data-a=exports]').click();
   await expect(main.getByRole('button', { name: /충돌 사본 저장/ })).toHaveCount(1);
+  await conflict.bringToFront();
   await rename(conflict, '마지막 편집');
   await conflict.goto('about:blank');
+  await main.bringToFront();
   main.once('dialog', dialog => dialog.accept());
   await main.getByRole('button', { name: '사본 삭제' }).click(); // 확인했던 사본보다 나중의 편집은 지우지 않는다
+  await conflict.bringToFront();
   await conflict.goto('/');
   await conflict.waitForFunction(() => !!window.app);
   await conflict.locator('[data-a=exports]').click();

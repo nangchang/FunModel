@@ -495,8 +495,8 @@ test('개별 백업: 방·가구 파일에 버전을 싣고 무버전은 읽으�
     return JSON.parse(readFileSync(await d.path(), 'utf8'));
   };
   const room = await read(page.locator('#menu [data-a=json]'));
-  await page.locator('header [data-a=mode][data-v=lib]').click();
-  const lib = await read(page.locator('#pbody [data-a=lib]'));
+  await page.locator('[data-a=exports]').click(); // 항목을 고르면 닫히므로 다시 연다
+  const lib = await read(page.locator('#menu [data-a=lib]'));
   const v = await page.evaluate(() => app.M.VER);
   expect([room.v, lib.v]).toEqual([v, v]);
   const load = json => page.locator('#file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
@@ -625,9 +625,8 @@ test('밑그림: 그림을 넣으면 방 탭에 입력이 생기고, 두 점으�
 
 test('설계 화면: 치수를 바꾸면 가구 크기가 바뀌고 재단 목록에 표가 나온다', async ({ page }) => {
   await example(page);
-  await page.locator('header [data-a=mode][data-v=lib]').click();
-  await page.locator('#pbody [data-f="ui.defId"]', { hasText: '책상' }).click();
-  await page.locator('#pbody [data-a=mode][data-v=design]').click();
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  await page.locator('#pbody select[data-f="ui.defId"]').selectOption({ label: '책상' });
   await page.locator('[data-f="param.W"]').fill('1500');
   await page.locator('[data-f="param.W"]').press('Tab');
   expect(await page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId); return [d.name, app.M.bounds(app.M.partsOf(d)).W]; })).toEqual(['책상', 1500]);
@@ -635,49 +634,50 @@ test('설계 화면: 치수를 바꾸면 가구 크기가 바뀌고 재단 목�
   await expect(page.locator('#pbody table.cut tr').nth(1)).toBeVisible(); // 머리줄 + 부품 줄
 });
 
-test('부품 보관함: 고른 부품을 묶음으로 저장해 어느 가구에나 넣고, 지웠다가 되살린다', async ({ page }) => {
+test('내 부품: 고른 부품을 저장해 어느 가구에서나 꺼내 쓰고, 지웠다가 되살린다', async ({ page }) => {
   await example(page);
   await page.locator('header [data-a=mode][data-v=design]').click();
-  const panel = page.locator('#pbody'), saveBtn = panel.locator('[data-a=saveKit]');
+  const panel = page.locator('#pbody'), saveBtn = panel.locator('[data-a=saveKit]'), row = name => panel.locator(`[data-a=pickPart]:has(span:text-is("${name}"))`);
   await panel.locator('select[data-f="ui.defId"]').selectOption({ label: '서랍장' });
+  await expect(panel.locator('[data-f="param.W"]')).toBeVisible(); // 치수로 만든 가구는 치수 탭이 먼저 열린다
   await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
-  await expect(saveBtn).toHaveText('가구 전체 저장'); // 고르지 않으면 가구 전체
-  for (const name of ['서랍 앞판 1', '손잡이 1']) { // 목록의 체크는 화면에서 고른 것과 같은 선택이다
-    const box = panel.locator(`label:has(span:text-is("${name}")) input`);
-    await box.click();
-    await expect(box).toBeChecked();
-  }
-  await expect(saveBtn).toHaveText('고른 부품 2개 저장');
+  await expect(saveBtn).toHaveText('이 가구를 내 부품에 저장'); // 고르지 않으면 가구 전체
+  await row('서랍 앞판 1').click();
+  await row('손잡이 1').click({ modifiers: ['Shift'] });
+  await expect(saveBtn).toHaveText('고른 부품 2개를 내 부품에 저장');
   await saveBtn.click();
   const menu = page.locator('#menu');
   await menu.locator('[name=kit]').fill('서랍 앞판');
   await menu.locator('.btn.pri').click();
-  await expect(page.locator('#toast')).toContainText('보관함에 저장했습니다');
+  await expect(page.locator('#toast')).toContainText('내 부품에 저장했습니다');
   expect(await page.evaluate(() => app.store.kits.map(k => [k.name, k.parts.map(p => [p.name, p.x, p.y, p.z])]))).toEqual([['서랍 앞판', [['서랍 앞판 1', 0, 0, 0], ['손잡이 1', 367, 109, 18]]]]);
 
   // 치수로 만든 가구에도 바로 넣는다: 부품 직접 편집으로 바뀌고, 넣은 묶음이 통째로 골라진다. 되돌리기 한 번에 치수 가구로
   const def = () => page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId), ps = app.M.partsOf(d), on = ps.filter(p => app.ui.partIds.includes(p.id)); return [d.kind, ps.length, on.length, new Set(on.map(p => p.g)).size]; });
   await panel.locator('[data-a=useKit]').click();
   await expect.poll(def).toEqual(['custom', 36, 2, 1]);
-  await expect(panel.locator('h3')).toHaveText('부품 2개 선택');
+  await expect(panel.locator('h3').first()).toHaveText('부품 2개 선택');
+  await page.locator('header [data-a=undo]').click();
+  await expect.poll(def).toEqual(['drawers', 34, 0, 0]);
+  await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
+  await panel.locator('[data-a=addPart]').click(); // 새 부품도 같은 길로 들어간다
+  await expect.poll(def).toEqual(['custom', 35, 1, 1]);
   await page.locator('header [data-a=undo]').click();
   await expect.poll(def).toEqual(['drawers', 34, 0, 0]);
 
   await panel.locator('[data-a=newDefUI]').click();
   await panel.locator('[data-a=newDef][data-v=custom]').click();
   const parts = () => page.evaluate(() => app.proj.library.find(d => d.id === app.ui.defId).parts.map(p => [p.name, p.y]));
-  await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
-  await panel.locator('[data-a=useKit]').click();
+  await panel.locator('[data-a=useKit]').click(); // 직접 만든 가구는 부품 탭이 먼저 열린다
   await expect.poll(parts).toEqual([['판재', 0], ['서랍 앞판 1', 18], ['손잡이 1', 127]]); // 있는 판재(18mm) 위에, 서로의 위치는 그대로
   await page.locator('header [data-a=undo]').click();
   await expect.poll(parts).toEqual([['판재', 0]]);
-  await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.kits?.length, KEY)).toBe(1); // 가구에서 되돌려도 보관함은 남고 저장된다
+  await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.kits?.length, KEY)).toBe(1); // 가구에서 되돌려도 내 부품은 남고 저장된다
 
-  await panel.locator('[data-a=newDefUI]').click(); // 새 가구를 보관한 묶음으로 시작한다
+  await panel.locator('[data-a=newDefUI]').click(); // 새 가구를 내 부품으로 시작한다
   await panel.locator('[data-a=newDef][data-kit]').click();
   expect(await page.evaluate(() => { const d = app.proj.library.find(d => d.id === app.ui.defId); return [d.name, d.parts.map(p => [p.name, p.y, 'g' in p])]; })).toEqual(['서랍 앞판', [['서랍 앞판 1', 0, false], ['손잡이 1', 109, false]]]);
 
-  await panel.locator('[data-a=tab][data-k=dtab][data-v=kits]').click();
   await panel.locator('[data-a=delKit]').click();
   await expect(panel.locator('[data-a=useKit]')).toHaveCount(0);
   await page.locator('#toast button').click(); // [되돌리기]
@@ -695,7 +695,7 @@ test('부품 묶음: 여러 부품을 함께 옮기고 돌리며, 묶으면 화�
   await panel.locator('[data-a=dupPart]').click(); // 둘째 판재: 오른쪽으로 50mm
   await expect(rows).toHaveCount(2);
   await rows.first().click({ modifiers: ['Shift'] }); // Shift로 더한다
-  await expect(panel.locator('h3')).toHaveText('부품 2개 선택');
+  await expect(panel.locator('h3').first()).toHaveText('부품 2개 선택');
   const spots = () => page.evaluate(() => app.proj.library.find(d => d.id === app.ui.defId).parts.map(p => [p.x, p.z, p.ry]));
   const picked = () => page.evaluate(() => app.ui.partIds.length);
 
@@ -734,14 +734,31 @@ test('부품 묶음: 여러 부품을 함께 옮기고 돌리며, 묶으면 화�
   await expect.poll(picked).toBe(1);
 });
 
-test('작업 순서: 헤더는 설계·가구·배치·집 순이고, 방 탭에서 바로 집에 배치한다', async ({ page }) => {
+test('작업 순서: 앞 단계에서 만든 것을 다음 단계의 카드에서 꺼내 쓴다', async ({ page }) => {
   await example(page);
-  expect(await page.locator('header .modes button').evaluateAll(els => els.map(el => el.dataset.v))).toEqual(['design', 'lib', 'room', 'house']);
-  await page.locator('#pbody [data-a=tab][data-k=tab][data-v=room]').click();
-  await page.locator('#pbody [data-a=toHouse]').click();
+  expect(await page.locator('header .modes button').evaluateAll(els => els.map(el => el.dataset.v))).toEqual(['design', 'room', 'house']);
+  const panel = page.locator('#pbody'), first = panel.locator('.card b').first();
+  await page.locator('header [data-a=mode][data-v=design]').click(); // 설계에서 만든 가구는 방 배치의 내 가구 맨 앞에
+  await panel.locator('[data-a=newDefUI]').click();
+  await panel.locator('[data-a=newDef][data-v=custom]').click();
+  await page.locator('header [data-a=mode][data-v=room]').click();
+  await expect(first).toHaveText('새 가구');
+
+  await page.locator('header [data-a=rooms]').click(); // 방 배치에서 만든 방은 집의 내 방 맨 앞에
+  await page.locator('#menu [data-a=newProj]').click();
+  await page.locator('header [data-a=mode][data-v=house]').click();
+  await expect(first).toHaveText('방 2');
+  await expect(panel.locator('.card svg.plan polygon').first()).toBeAttached(); // 예시 방 카드에는 놓인 가구가 보인다
+  await first.click();
+  await expect.poll(() => page.evaluate(() => app.store.projects.map(p => !!p.home))).toEqual([false, true]);
+  await panel.locator('.card', { hasText: '침실 예시' }).locator('[data-a=proj]').click(); // 카드의 연필: 그 방을 고치러 간다
+  await expect.poll(() => page.evaluate(() => [app.ui.mode, app.proj.name])).toEqual(['room', '침실 예시']);
+  await panel.locator('[data-a=tab][data-k=tab][data-v=room]').click();
+  await panel.locator('[data-a=toHouse]').click(); // 방 탭에서 바로 집에 놓는다
   await expect.poll(() => page.evaluate(() => [app.ui.mode, !!app.proj.home, app.ui.roomId === app.proj.id])).toEqual(['house', true, true]);
-  await page.locator('#pbody [data-a=houseEdit]').click();
-  await expect(page.locator('#pbody [data-a=mode][data-v=house]')).toBeVisible(); // 배치한 방은 방 탭에서 집 배치도로 간다
+  await expect(panel.locator('.card')).toHaveCount(0); // 놓인 방은 선반에서 빠진다
+  await panel.locator('[data-a=houseEdit]').click();
+  await expect(panel.locator('[data-a=mode][data-v=house]')).toBeVisible(); // 놓인 방은 방 탭에서 집으로 간다
 });
 
 test('부품 손잡이: 평면에서 옮기고 5도 단위로 돌리면 입력과 되돌리기에 반영된다', { tag: '@render' }, async ({ page }) => {
@@ -780,9 +797,8 @@ test('부품 손잡이: 평면에서 옮기고 5도 단위로 돌리면 입력�
 test('낮은 4단 서랍장: 치수를 고치거나 되돌려야 제작 목록과 저장을 쓸 수 있다', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await example(page);
-  await page.locator('header [data-a=mode][data-v=lib]').click();
-  await page.locator('#pbody [data-f="ui.defId"]', { hasText: '서랍장' }).click();
-  await page.locator('#pbody [data-a=mode][data-v=design]').click();
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  await page.locator('#pbody select[data-f="ui.defId"]').selectOption({ label: '서랍장' });
   const height = page.locator('[data-f="param.H"]'), panel = page.locator('#pbody');
   await height.fill('350'); await height.press('Tab');
   await expect(panel.getByRole('alert')).toContainText(/356\s*mm/);
@@ -892,18 +908,18 @@ test('통로 보기: 켜면 HUD에 결과, 문 앞을 가구로 막으면 닿지
   await expect(btn).not.toHaveClass(/on/);
 });
 
-test('집: 다른 방에서 설계를 지운 가구가 남은 방을 배치한 뒤 가구 탭을 거쳐 배치 화면으로 돌아온다', async ({ page }) => {
+test('집: 다른 방에서 설계를 지운 가구가 남은 방을 배치한 뒤 설계를 거쳐 배치 화면으로 돌아온다', async ({ page }) => {
   await example(page);
   await page.locator('[data-a=rooms]').click();
   await page.locator('#menu [data-a=newProj]').click();
-  await page.locator('[data-a=mode][data-v=lib]').click();
-  await page.locator('#pbody [data-f="ui.defId"]', { hasText: '놓임' }).first().click();
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  await page.locator('#pbody select[data-f="ui.defId"]').selectOption({ label: '퀸 침대' });
   await page.locator('#pbody [data-a=delDef]').click(); // 예시 방의 가구는 그 방을 다시 열 때까지 남는다
   await page.locator('[data-a=mode][data-v=house]').click();
   await page.locator('#hud [data-a=houseAdd]').click();
   await page.locator('#pbody [data-a=houseAdd]', { hasText: '침실 예시' }).click();
   expect(await page.evaluate(() => app.store.projects.map(p => p.name + (p.home ? ' ' + p.home.x : '')))).toEqual(['침실 예시 4300', '방 2 0']);
-  await page.locator('[data-a=mode][data-v=lib]').click();
-  await page.locator('[data-a=mode][data-v=room]').click();
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  await page.locator('header [data-a=mode][data-v=room]').click();
   expect(await page.evaluate(() => [app.proj.name, app.proj.items.length > 0, app.proj.items.every(i => app.M.defOf(app.proj, i))])).toEqual(['침실 예시', true, true]);
 });

@@ -190,8 +190,10 @@ h3 { font-size: 14px; }
 .card > button:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; justify-content: center; border-radius: inherit; padding: 10px 12px; text-align: left; }
 .card b { font-size: 14px; overflow-wrap: anywhere; }
 .card small { font-size: 11px; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; }
-.card > button:first-child:not([data-v=custom], :has(canvas))::before { content: ""; display: block; height: var(--thumb-height, 76px); margin-bottom: 5px; }
-.card canvas { display: block; width: 100%; height: var(--thumb-height, 76px); object-fit: contain; margin-bottom: 5px; filter: drop-shadow(0 5px 4px #33281822); }
+.card > button:first-child:not([data-v=custom], :has(canvas, .plan))::before { content: ""; display: block; height: var(--thumb-height, 76px); margin-bottom: 5px; }
+.card canvas, .card .plan { display: block; width: 100%; height: var(--thumb-height, 76px); object-fit: contain; margin-bottom: 5px; filter: drop-shadow(0 5px 4px #33281822); }
+.plan rect { fill: var(--line); }
+.plan polygon { fill: var(--accent); opacity: .55; }
 .card .mini { position: absolute; top: 4px; right: 4px; min-width: 31px; min-height: 31px; background: color-mix(in srgb, var(--surface) 86%, transparent); }
 .card .mini .ico { width: 15px; }
 .grp .row { justify-content: space-between; }

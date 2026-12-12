@@ -52,40 +52,66 @@
 </script>
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="logo.svg">
 <link rel="apple-touch-icon" href="icon.png">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/" } }</script>
 </head>
 <body>
 <header>
+  <div class="brand"><img src="logo.svg" alt="">FunModel</div>
   <div id="shared"><span></span><button class="btn pri" data-a="copyShared">내 방으로 복사</button><button class="btn" data-a="closeShared">닫기</button></div>
-  <button class="ib txt room edit" data-a="rooms" aria-label="방 바꾸기"><span id="pname"></span>▾</button>
-  <div class="seg edit" role="group" aria-label="작업 모드"><button data-a="mode" data-v="room">배치</button><button data-a="mode" data-v="lib">가구</button><button data-a="mode" data-v="design">설계</button></div>
+  <button class="ib room edit" data-a="rooms" aria-label="방 바꾸기" aria-haspopup="dialog"><span id="pname"></span><svg class="ico" aria-hidden="true"><use href="icons.svg#down"/></svg></button>
+  <div class="seg modes edit" role="group" aria-label="작업 모드">
+    <button data-a="mode" data-v="room"><svg class="ico" aria-hidden="true"><use href="icons.svg#layout"/></svg>배치</button><button data-a="mode" data-v="lib"><svg class="ico" aria-hidden="true"><use href="icons.svg#sofa"/></svg>가구</button><button data-a="mode" data-v="design"><svg class="ico" aria-hidden="true"><use href="icons.svg#pencil"/></svg>설계</button>
+  </div>
   <span class="sp"></span>
-  <button class="ib edit" data-a="undo" aria-label="되돌리기">↶</button>
-  <button class="ib edit" data-a="redo" aria-label="다시 실행">↷</button>
-  <div class="seg" role="group" aria-label="보기"><button data-a="view" data-v="3d">3D</button><button data-a="view" data-v="plan">평면</button></div>
-  <button class="ib txt exp edit" data-a="exports">내보내기</button>
+  <div class="history edit">
+    <button class="ib" data-a="undo" aria-label="되돌리기" title="되돌리기"><svg class="ico" aria-hidden="true"><use href="icons.svg#undo"/></svg></button>
+    <button class="ib" data-a="redo" aria-label="다시 실행" title="다시 실행"><svg class="ico" aria-hidden="true"><use href="icons.svg#redo"/></svg></button>
+  </div>
+  <div class="seg views" role="group" aria-label="보기"><button data-a="view" data-v="3d"><svg class="ico" aria-hidden="true"><use href="icons.svg#cube"/></svg>3D</button><button data-a="view" data-v="plan"><svg class="ico" aria-hidden="true"><use href="icons.svg#plan"/></svg>평면</button></div>
+  <button class="ib help" data-a="help" aria-label="사용 방법" aria-haspopup="dialog" title="사용 방법"><svg class="ico" aria-hidden="true"><use href="icons.svg#help"/></svg><span>사용 방법</span></button>
+  <button class="btn pri exp edit" data-a="exports" aria-haspopup="dialog"><svg class="ico" aria-hidden="true"><use href="icons.svg#export"/></svg>내보내기</button>
 </header>
 <main id="stage">
-  <canvas id="c"></canvas>
+  <canvas id="c" aria-label="작업 화면"></canvas>
   <div id="labels"></div>
   <div id="hud"></div>
-  <button class="ib" id="fit" data-a="fit" aria-label="화면 맞춤">⤢</button>
+  <div class="tools" role="group" aria-label="화면 크기">
+    <button class="ib" data-a="zoom" data-v="in" aria-label="확대" title="확대"><svg class="ico" aria-hidden="true"><use href="icons.svg#plus"/></svg></button>
+    <button class="ib" data-a="zoom" data-v="out" aria-label="축소" title="축소"><svg class="ico" aria-hidden="true"><use href="icons.svg#minus"/></svg></button>
+    <button class="ib" id="fit" data-a="fit" aria-label="화면 맞춤" title="화면 맞춤"><svg class="ico" aria-hidden="true"><use href="icons.svg#fit"/></svg></button>
+  </div>
+  <div class="guide"><span><svg class="ico" aria-hidden="true"><use href="icons.svg#orbit"/></svg>드래그로 회전</span><span><svg class="ico" aria-hidden="true"><use href="icons.svg#hand"/></svg>우클릭 드래그로 이동</span><span><svg class="ico" aria-hidden="true"><use href="icons.svg#mouse"/></svg>스크롤로 확대·축소</span></div>
 </main>
 <section id="panel" aria-label="작업 패널">
-  <button id="grab" data-a="fold" aria-label="패널 접기·펼치기"></button>
+  <button id="grab" data-a="fold" aria-label="패널 접기·펼치기" aria-controls="pbody" aria-expanded="true"></button>
   <div id="pbody"></div>
 </section>
-<dialog id="menu"></dialog>
-<dialog id="start"><form method="dialog">
-  <h2>내 방에 가구를 놓아 봅니다</h2>
-  <p class="hint">방 치수를 넣고 시작하세요. 설치·가입이 없고 데이터는 이 브라우저에만 저장됩니다.</p>
-  <div class="grid"><!-- min·max를 달지 않는다: 검사에 걸리면 대화상자가 닫히지 않는다. 범위는 sanitize가 맞춘다 -->
-    <label class="fld"><span>가로</span><input type="number" inputmode="numeric" name="w" value="4200"><em>mm</em></label>
-    <label class="fld"><span>세로</span><input type="number" inputmode="numeric" name="d" value="3600"><em>mm</em></label>
-    <label class="fld"><span>천장 높이</span><input type="number" inputmode="numeric" name="h" value="2400"><em>mm</em></label>
+<dialog id="menu" aria-labelledby="menu-title"></dialog>
+<dialog id="start" aria-labelledby="start-title"><form method="dialog">
+  <div class="intro">
+    <svg viewBox="0 0 56 56" aria-hidden="true">
+      <rect width="56" height="56" rx="16" fill="currentColor" opacity=".1"/>
+      <g stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round">
+        <path d="m12 33 16-9 16 9-16 9Z" fill="currentColor" fill-opacity=".18"/>
+        <path d="M12 33V21l16-9 16 9v12M28 12v12" fill="none"/>
+        <path d="m12 21 16 9 16-9M28 30v12" fill="none" stroke-dasharray="2 4"/>
+      </g>
+    </svg>
+    <h2 id="start-title" tabindex="-1" autofocus>내 방 만들기</h2>
+    <p>실제 방의 치수를 입력하고 가구를 배치해 보세요.</p>
   </div>
-  <div class="row"><button class="btn pri" data-a="start">이 치수로 시작</button><button class="btn">예시 방 둘러보기</button></div>
+  <div class="dimensions"><!-- min·max를 달지 않는다: 검사에 걸리면 대화상자가 닫히지 않는다. 범위는 sanitize가 맞춘다 -->
+    <label class="fld"><span><svg class="ico" aria-hidden="true"><use href="icons.svg#width"/></svg>가로</span><input type="number" inputmode="numeric" name="w" value="4200"><em>mm</em></label>
+    <label class="fld"><span><svg class="ico" aria-hidden="true"><use href="icons.svg#depth"/></svg>세로</span><input type="number" inputmode="numeric" name="d" value="3600"><em>mm</em></label>
+    <label class="fld"><span><svg class="ico" aria-hidden="true"><use href="icons.svg#height"/></svg>천장 높이</span><input type="number" inputmode="numeric" name="h" value="2400"><em>mm</em></label>
+  </div>
+  <div class="start-actions">
+    <button class="btn pri" data-a="start">이 치수로 시작<svg class="ico" aria-hidden="true"><use href="icons.svg#arrow"/></svg></button>
+    <button class="btn"><svg class="ico" aria-hidden="true"><use href="icons.svg#sofa"/></svg>예시 방 둘러보기</button>
+  </div>
+  <p class="privacy"><svg class="ico" aria-hidden="true"><use href="icons.svg#lock"/></svg>작업 내용은 이 브라우저에만 저장됩니다.</p>
 </form></dialog>
 <div id="toast" role="status"></div>
 <div id="print"></div>

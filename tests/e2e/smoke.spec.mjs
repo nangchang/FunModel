@@ -11,6 +11,7 @@ const KEY = 'funmodel-v2';
 const example = async page => { await page.goto('/'); await page.locator('#start button:not([data-a])').click(); }; // 첫 화면에서 "예시 방 둘러보기"
 const frame = page => page.evaluate(() => new Promise(r => requestAnimationFrame(r))); // 패널은 다음 프레임에 다시 그려진다
 const items = page => page.evaluate(() => app.proj.items.length);
+const bed = p => p.evaluate(() => { const it = app.proj.items.find(i => app.M.defOf(app.proj, i).name === '퀸 침대'), r = app.camera.position.clone().set(it.x, app.M.shape(app.proj, it).y1 / 2, it.z).project(app.camera), c = document.querySelector('#c').getBoundingClientRect(); return { x: (r.x + 1) / 2 * c.width, y: (1 - r.y) / 2 * c.height }; }); // 침대가 화면에 찍히는 곳
 
 test('첫 화면: 치수를 넣고 시작하면 그 치수의 내 방이 저장된다', async ({ page }) => {
   await page.goto('/');
@@ -44,6 +45,24 @@ test('첫 화면: 예시 방 둘러보기는 예시를 남기고, 고르기 전 
   await page.locator('#start button:not([data-a])').click();
   expect(await page.evaluate(() => [app.proj.name, app.proj.items.length])).toEqual(['침실 예시', 6]);
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k) !== null, KEY)).toBe(true);
+});
+
+test('첫 화면: 평면으로 전환할 수 있고 예시를 연 뒤에만 가구가 선택된다', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#start')).toBeVisible();
+  await page.getByRole('button', { name: '평면', exact: true }).click();
+  await expect(page.locator('#start')).toBeVisible();
+  await expect(page.locator('#labels .name', { hasText: '퀸 침대' })).toBeVisible();
+  const clickBed = async () => {
+    await frame(page); // 새 시점으로 그린 뒤 카메라의 투영 좌표를 읽는다
+    await page.locator('#c').click({ position: await bed(page) });
+  };
+  await clickBed();
+  expect(await page.evaluate(() => app.ui.sel)).toBeNull();
+  await page.getByRole('button', { name: '예시 방 둘러보기' }).click();
+  await expect(page.locator('#panel')).toBeVisible();
+  await clickBed();
+  await expect(page.locator('#pbody h2')).toHaveText('퀸 침대');
 });
 
 test('WebGL 2를 시작할 수 없으면 실행 요건을 알리고 저장 원문을 백업한다', async ({ page }) => {
@@ -100,6 +119,39 @@ test('가구 놓기: 100mm 격자 끝을 지나 벽에 딱 맞는 빈자리를 �
   expect(await items(page)).toBe(2);
 });
 
+test('가구 카드: 화면에 들어올 때 미리보기를 그리고 작업 화면의 렌더링 영역을 복원한다 @render', async ({ page }) => {
+  await example(page);
+  await expect(page.locator('.card canvas').first()).toBeVisible();
+  const card = page.locator('.card', { hasText: '미니 화분' }), thumb = card.locator('canvas');
+  await expect(card).not.toBeInViewport();
+  await expect(thumb).toHaveCount(0);
+  await card.scrollIntoViewIfNeeded();
+  await expect(thumb).toBeVisible();
+  expect(await thumb.evaluate(c => {
+    const rgba = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const alpha = rgba.filter((_, i) => i % 4 === 3);
+    return alpha.includes(0) && alpha.some(a => a > 0); // 배경과 실제 가구 픽셀이 모두 있어야 한다
+  })).toBe(true);
+  expect(await page.locator('#c').evaluate(c => {
+    const gl = c.getContext('webgl2'), [x, y, w, h] = gl.getParameter(gl.VIEWPORT);
+    return !gl.isEnabled(gl.SCISSOR_TEST) && !x && !y && w === gl.drawingBufferWidth && h === gl.drawingBufferHeight;
+  })).toBe(true);
+});
+
+test('가구 목록: 아래쪽 소품을 배치하고 선택을 해제하면 스크롤 위치가 유지된다', async ({ page }) => {
+  await example(page);
+  const panel = page.locator('#pbody'), card = panel.locator('.card', { hasText: '독서등' });
+  const top = () => panel.evaluate(el => el.scrollTop);
+  await card.scrollIntoViewIfNeeded();
+  const before = await top();
+  expect(before).toBeGreaterThan(0);
+  await card.getByRole('button').click();
+  await expect(panel.locator('h2')).toHaveText('독서등');
+  await panel.getByRole('button', { name: '선택 해제' }).click();
+  await expect(panel.locator('.q')).toBeVisible();
+  await expect.poll(top).toBe(before);
+});
+
 test('검색·분류: 맞는 카드만 보이고 입력 포커스가 남는다, 분류 칩은 그 분류만', async ({ page }) => {
   await example(page);
   const q = page.locator('#pbody .q');
@@ -110,7 +162,12 @@ test('검색·분류: 맞는 카드만 보이고 입력 포커스가 남는다, 
   const names = await page.locator('#pbody .card[data-n]:visible').evaluateAll(els => els.map(e => e.dataset.n));
   expect(names.length).toBeGreaterThan(0);
   expect(names.every(n => n.includes('침대'))).toBe(true);
+  await q.fill('없는 가구');
+  await expect(page.locator('#pbody .card:visible')).toHaveCount(0);
+  await expect(page.locator('#pbody .empty')).toBeVisible();
   await q.fill('');
+  await expect(page.locator('#pbody .empty')).toBeHidden();
+  await expect(page.locator('#pbody .card').first()).toBeVisible();
   await page.locator('#pbody [data-a=tab][data-k=cat][data-v=가전]').click();
   await expect(page.locator('#pbody .grp h3')).toHaveText(['가전']);
 });
@@ -179,6 +236,23 @@ test('보기 전환: 3D ↔ 평면, 화면 맞춤, 캔버스에 무언가 그려
   await expect.poll(pos).not.toEqual(home);
   await page.locator('#fit').click();
   expect(await pos()).toEqual(home);
+});
+
+test('확대·축소 버튼: 3D와 평면에서 방이 커졌다가 원래 크기로 돌아온다', async ({ page }) => {
+  await example(page);
+  const span = () => page.evaluate(() => { // 위쪽 벽 양 끝을 화면에 투영한 너비
+    const x = v => app.camera.position.clone().set(v, 0, 0).project(app.camera).x;
+    return x(app.proj.room.w) - x(0);
+  });
+  for (const name of ['3D', '평면']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await frame(page);
+    const before = await span();
+    await page.getByRole('button', { name: '확대', exact: true }).click();
+    await expect.poll(span).toBeGreaterThan(before);
+    await page.getByRole('button', { name: '축소', exact: true }).click();
+    await expect.poll(span).toBeCloseTo(before, 5);
+  }
 });
 
 test.describe('터치 카메라', () => {
@@ -482,7 +556,6 @@ test('공유 링크: 빈 저장소에서 읽기 전용으로 열리고, 복사·
   await example(page);
   const hash = '/#room=' + await page.evaluate(() => app.M.encodeShare({ ...app.proj, name: '받은 방' })); // 예시와 이름이 달라야 "받은 방만 남음"을 가린다
   const ctxs = [], open = async url => { const c = await browser.newContext({ baseURL }); ctxs.push(c); const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); await p.goto(url); return p; };
-  const bed = p => p.evaluate(() => { const it = app.proj.items.find(i => app.M.defOf(app.proj, i).name === '퀸 침대'), r = app.camera.position.clone().set(it.x, app.M.shape(app.proj, it).y1 / 2, it.z).project(app.camera), c = document.querySelector('#c').getBoundingClientRect(); return { x: (r.x + 1) / 2 * c.width, y: (1 - r.y) / 2 * c.height }; }); // 침대가 화면에 찍히는 곳
 
   const v = await open(hash);
   await expect(v.locator('body')).toHaveClass(/viewing/);

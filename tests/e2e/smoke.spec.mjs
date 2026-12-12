@@ -626,6 +626,36 @@ test('설계 화면: 치수를 바꾸면 가구 크기가 바뀌고 재단 목�
   await expect(page.locator('#pbody table.cut tr').nth(1)).toBeVisible(); // 머리줄 + 부품 줄
 });
 
+test('부품 보관함: 고른 부품을 묶음으로 저장해 다른 가구에 넣고, 지웠다가 되살린다', async ({ page }) => {
+  await example(page);
+  await page.locator('header [data-a=mode][data-v=design]').click();
+  await page.locator('#pbody select[data-f="ui.defId"]').selectOption({ label: '서랍장' });
+  await page.locator('#pbody [data-a=saveKit]').click();
+  const menu = page.locator('#menu');
+  await menu.locator('.all').click(); // 처음에는 모두 골라져 있다 → 모두 해제
+  await menu.locator('.btn.pri').click();
+  await expect(menu).toBeVisible(); // 고른 부품이 없으면 저장하지 않는다
+  for (const name of ['서랍 앞판 1', '손잡이 1']) await menu.locator(`label:has(span:text-is("${name}")) input`).check();
+  await menu.locator('[name=kit]').fill('서랍 앞판');
+  await menu.locator('.btn.pri').click();
+  await expect(page.locator('#toast')).toContainText('보관함에 저장했습니다');
+  expect(await page.evaluate(() => app.store.kits.map(k => [k.name, k.parts.map(p => [p.name, p.x, p.y, p.z])]))).toEqual([['서랍 앞판', [['서랍 앞판 1', 0, 0, 0], ['손잡이 1', 367, 109, 18]]]]);
+
+  await page.locator('#pbody [data-a=newDefUI]').click();
+  await page.locator('#pbody [data-a=newDef][data-v=custom]').click();
+  const parts = () => page.evaluate(() => app.proj.library.find(d => d.id === app.ui.defId).parts.map(p => [p.name, p.y]));
+  await page.locator('#pbody [data-a=useKit]').click();
+  await expect.poll(parts).toEqual([['판재', 0], ['서랍 앞판 1', 18], ['손잡이 1', 127]]); // 있는 판재(18mm) 위에, 서로의 위치는 그대로
+  await page.locator('header [data-a=undo]').click();
+  await expect.poll(parts).toEqual([['판재', 0]]);
+  await expect.poll(() => page.evaluate(k => JSON.parse(localStorage.getItem(k))?.kits?.length, KEY)).toBe(1); // 가구에서 되돌려도 보관함은 남고 저장된다
+
+  await page.locator('#pbody [data-a=delKit]').click();
+  await expect(page.locator('#pbody [data-a=useKit]')).toHaveCount(0);
+  await page.locator('#toast button').click(); // [되돌리기]
+  await expect(page.locator('#pbody [data-a=useKit]')).toHaveCount(1);
+});
+
 test('부품 손잡이: 평면에서 옮기고 5도 단위로 돌리면 입력과 되돌리기에 반영된다', { tag: '@render' }, async ({ page }) => {
   await example(page);
   await page.locator('header [data-a=mode][data-v=design]').click();

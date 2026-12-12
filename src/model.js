@@ -1033,15 +1033,28 @@ export function adopt(library, p) {
 const defOfEntry = ({ name, kind, params }) => ({ id: uid(), name, kind, params: paramsOf({ kind, params }) });
 export const findDef = (library, e) => { const d = defOfEntry(e); return library.find(x => x.name === d.name && same(x, d)); }; // 내용이 같은 가구(없으면 undefined)
 export function useDef(library, e) { return findDef(library, e) || library[library.push(defOfEntry(e)) - 1]; } // 있으면 그것, 없으면 새 id로 넣는다
-/* ---------- 저장본 = 전체 백업 파일: { v, cur, library, projects(방마다 library 없음), houses, houseId, openWalls, cut } ---------- */
-export const VER = 7; // 3: blocks·bg, 4: room.parts·개구부 at·walls, 5: 기성품 생성기·부품 profile과 home, 6: openWalls, 7: 집·층
+/* ---------- 부품 보관함: 따로 저장한 부품 묶음 { id, name, parts }. 가구 목록처럼 모든 가구가 함께 쓴다(저장본 최상위 kits) ---------- */
+// 고른 부품 → 묶음. 상대 위치만 남긴다: x·z는 감싸는 상자의 모서리, y는 가장 낮은 부품이 0(부품의 y는 음수가 될 수 없어 돌린 부품도 어긋나지 않게)
+export function kitOf(name, parts) {
+  const b = bounds(parts), y0 = Math.min(...parts.map(p => p.y));
+  return { id: uid(), name: str(name, '부품 묶음'), parts: parts.map(p => part({ ...p, id: uid(), x: p.x - b.x0, y: p.y - y0, z: p.z - b.z0 })) };
+}
+// 묶음을 가구에 넣을 사본(새 id). 있는 부품 위에 올린다(＋ 부품과 같은 자리, 겹치지 않아 바로 보인다)
+export function kitParts(kit, parts) {
+  const dy = parts.length ? Math.max(0, Math.round(bounds(parts).y1 - bounds(kit.parts).y0)) : 0;
+  return kit.parts.map(p => part({ ...p, id: uid(), y: p.y + dy }));
+}
+export const kitList = raw => (Array.isArray(raw) ? raw : []).filter(k => k && typeof k === 'object' && Array.isArray(k.parts)) // 저장본·백업의 kits. 부품이 없는 묶음은 뺀다
+  .map(k => ({ id: str(k.id, uid()), name: str(k.name, '부품 묶음'), parts: k.parts.filter(p => p && typeof p === 'object').map(part) })).filter(k => k.parts.length);
+/* ---------- 저장본 = 전체 백업 파일: { v, cur, library, projects(방마다 library 없음), houses, houseId, openWalls, cut, kits } ---------- */
+export const VER = 8; // 3: blocks·bg, 4: room.parts·개구부 at·walls, 5: 기성품 생성기·부품 profile과 home, 6: openWalls, 7: 집·층, 8: 부품 보관함 kits
 export const dumpStore = s => JSON.stringify({ v: VER, ...s, projects: s.projects.map(({ library, ...p }) => p) });
 export function readStore(s) { // 저장본·전체 백업(v1: v 없음, 방마다 library) → { cur, library, projects, cut }. 더 새 버전이면 { newer: true }, 못 읽으면 null
   if (s?.v > VER) return { newer: true };
   if (!Array.isArray(s?.projects)) return null;
   const library = [], projects = s.projects.map(p => sanitize({ library: s.library, ...p })).filter(Boolean).map(p => adopt(library, p));
   if (!projects.length) return null;
-  const store = { cur: s.cur, library, projects, cut: cutOpts(s.cut) };
+  const kits = kitList(s.kits), store = { cur: s.cur, library, projects, cut: cutOpts(s.cut), ...(kits.length && { kits }) };
   if (s.houses) initHouses(Object.assign(store, { houses: s.houses, houseId: s.houseId }));
   if (Array.isArray(s.openWalls) && s.openWalls.length) {
     const ids = new Set(projects.filter(p => p.home).map(p => p.id));
@@ -1094,6 +1107,10 @@ export function mergeStore(store, inc) { // 읽은 전체 백업(readStore)을 �
   for (const w of inc.openWalls || []) {
     const seam = { ...w, a: ids.get(w.a), b: ids.get(w.b) };
     if (!store.openWalls?.some(q => sameJoin(q, seam))) (store.openWalls ||= []).push(seam);
+  }
+  for (const k of inc.kits || []) { // 부품 묶음도 가구처럼: 내용이 같으면 건너뛰고 id만 겹치면 새 id
+    const kits = store.kits ||= [];
+    if (!kits.some(q => same(q, k))) kits.push(kits.some(q => q.id === k.id) ? { ...k, id: uid() } : k);
   }
   return store.projects.length - n;
 }

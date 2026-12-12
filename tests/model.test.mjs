@@ -23,6 +23,44 @@ test('겹침, 벽 밖, 문 막음을 구분한다', () => {
   const rug = itemOf(p, '러그'); rug.x = 1500; rug.z = 1050; assert.equal(M.conflicts(p).items.has(rug.id), false); // 러그는 침대 밑에 깔려도 된다
 });
 
+test('빈자리 찾기: 오른쪽·아래쪽 벽에 딱 맞는 끝 좌표도 검사한다', () => {
+  for (const [w, d, bw, bd, rot, blocks, expected] of [
+    [3050, 2000, 1525, 2000, 0, [{ x: 0, z: 0, w: 1525, d: 2000 }], [2287.5, 1000]],
+    [2000, 3050, 1525, 2000, 270, [{ x: 0, z: 0, w: 2000, d: 1525 }], [1000, 2287.5]],
+    [3050, 3250, 1525, 1625, 0, [{ x: 0, z: 0, w: 1525, d: 3250 }, { x: 1525, z: 0, w: 1525, d: 1625 }], [2287.5, 2437.5]],
+  ]) {
+    const p = M.sanitize({ room: { w, d }, library: [{ id: 'bed', kind: 'custom', parts: [{ w: bw, d: bd, h: 450 }] }], blocks });
+    const it = { id: 'new', def: 'bed', x: 0, z: 0, rot };
+    const [x, z] = M.freeSpot(p, it);
+    assert.ok(Math.abs(x - expected[0]) < 1e-9 && Math.abs(z - expected[1]) < 1e-9, `잘못된 위치: ${x}, ${z}`);
+    assert.equal(M.checker(p)({ ...it, x, z }).why, null);
+    p.blocks.push({ x: 0, z: 0, w, d, h: p.room.h });
+    assert.equal(M.freeSpot(p, it), undefined);
+  }
+});
+
+test('빈자리 찾기: 격자에서 못 찾으면 방 가운데에 딱 맞는 자리도 확인한다', () => {
+  const p = M.sanitize({ room: { w: 2050, d: 2000 },
+    library: [{ id: 'bed', kind: 'custom', parts: [{ w: 1000, d: 2000, h: 450 }] }],
+    blocks: [{ x: 0, z: 0, w: 525, d: 2000 }, { x: 1525, z: 0, w: 525, d: 2000 }] });
+  const it = { id: 'new', def: 'bed', x: 0, z: 0, rot: 0 };
+  assert.equal(M.checker(p)({ ...it, x: 1025, z: 1000 }).why, null);
+  assert.deepEqual(M.freeSpot(p, it), [1025, 1000]);
+  p.blocks = [];
+  assert.deepEqual(M.freeSpot(p, it), [1000, 1000]); // 빈 격자 자리가 있으면 먼저 쓴다
+});
+
+test('끌기 위치: 자석 범위 안에서는 벽·기둥에 붙이고 밖에서는 격자에 맞춘다', () => {
+  const p = M.sanitize({ room: { w: 3050, d: 2000, snap: 50 },
+    library: [{ id: 'bed', kind: 'custom', parts: [{ w: 500, d: 400, h: 450 }] }],
+    items: [{ id: 'bed1', def: 'bed', x: 1750, z: 1400, rot: 0 }],
+    blocks: [{ x: 1000, z: 900, w: 310, d: 300 }] });
+  const [it] = p.items;
+  assert.deepEqual(M.place(p, it, 2775, 1780), [2800, 1800]);
+  assert.deepEqual(M.place(p, it, 1530, 698), [1560, 700]);
+  assert.deepEqual(M.place(p, it, 1717, 1455), [1700, 1450]);
+});
+
 test('생성기: 모든 종류가 유한한 치수의 부품을 만들고 요청한 가로·높이를 지킨다', () => {
   for (const kind of Object.keys(M.KINDS)) {
     const d = { kind, params: {} }, p = M.paramsOf(d), parts = M.partsOf(d), b = M.bounds(parts);
@@ -134,6 +172,7 @@ test('저장본 읽기: 버전 확인, v1, 방이 없으면 실패', () => {
   const r = M.readStore(v1);
   assert.deepEqual([r.cur, r.projects.length, r.library.length, r.projects[0].library === r.library], [p.id, 1, 11, true]);
   assert.equal(M.readStore({ ...JSON.parse(M.dumpStore(r)), v: 2 }).projects.length, 1, 'v 2');
+  assert.deepEqual(M.readStore({ ...JSON.parse(M.dumpStore(r)), v: 4 }), r, '기성품 추가 전 저장본');
   for (const bad of [null, 'x', {}, { v: 2, projects: [] }, { v: 2, projects: [null, { name: '방 없음' }] }]) assert.equal(M.readStore(bad), null, JSON.stringify(bad));
 });
 
@@ -313,13 +352,19 @@ test('문·서랍 열림 공간이 막혔는지 본다', () => {
 });
 
 test('규격 가구 목록: 개수, 이름, 분류, 생성기 범위 안의 치수', () => {
-  assert.ok(CATALOG.length >= 30 && CATALOG.length <= 50, String(CATALOG.length));
+  assert.ok(CATALOG.length >= 100, String(CATALOG.length));
+  assert.deepEqual(new Set(CATALOG.map(c => c.cat)), new Set(CATS));
   assert.equal(new Set(CATALOG.map(c => c.name)).size, CATALOG.length, '이름 중복 없음');
   for (const c of CATALOG) {
     assert.ok(CATS.includes(c.cat) && Object.hasOwn(M.KINDS, c.kind), c.name);
     const pv = M.paramsOf(c), parts = M.partsOf(c), b = M.bounds(parts);
     for (const [k, v] of Object.entries(c.params)) assert.equal(pv[k], v, `${c.name} ${k}`); // 범위 밖이면 paramsOf가 바꾼다
-    assert.ok(parts.length > 0 && [b.W, b.D, b.H].every(Number.isFinite), c.name);
+    assert.ok(parts.length > 0 && [b.W, b.D, b.H].every(n => Number.isFinite(n) && n > 0), c.name);
+    assert.equal(M.productionIssue(c), '', c.name);
+    for (const part of parts) {
+      assert.match(part.color, /^#[a-f0-9]{6}$/, c.name);
+      assert.ok([part.w, part.d, part.h].every(n => Number.isInteger(n) && n > 0), c.name);
+    }
   }
   assert.equal(M.paramsOf(CATALOG.find(c => c.name === '퀸 침대 (1500)')).W - 40, 1500, '침대 가로 = 매트리스 + 40');
 });
@@ -335,6 +380,42 @@ test('useDef: 규격 가구를 공용 목록에 한 번만 넣고, 저장·되�
   assert.equal(again.length, n + 1);
   assert.ok(M.findDef(lib, CATALOG.find(c => c.name === '3인 소파')), '예시 목록의 3인 소파와 내용이 같다');
   assert.equal(M.findDef(lib, { ...e, name: '세탁기' }), undefined, '이름이 다르면 다른 가구');
+});
+
+test('가구와 소품: 규격 목록 전체를 백업·복원한 뒤에도 치수와 부품, 공용 목록이 그대로다', () => {
+  const p = M.newProject('전체 목록', false, []);
+  for (const e of CATALOG) M.useDef(p.library, e);
+  const { library } = M.readStore(JSON.parse(M.dumpStore({ projects: [p], library: p.library })));
+  for (const e of CATALOG) assert.deepEqual(M.partsOf(M.useDef(library, e)), M.partsOf(e), e.name);
+  assert.deepEqual(library, p.library);
+});
+
+test('기성품: 최소 치수에서도 외곽을 지키고 직접 편집으로 바꿔도 곡면이 남는다', () => {
+  for (const [kind, k] of Object.entries(M.KINDS)) if (k.ready) {
+    const d = { kind, params: { W: 0, D: 0, H: 0 } }, { W, D, H } = M.paramsOf(d);
+    const parts = M.partsOf(d), b = M.bounds(parts);
+    assert.deepEqual([b.W, b.D, b.H], [W, D, H], kind);
+    for (const p of parts) assert.equal(M.part(p).profile, p.profile, p.name);
+  }
+  assert.equal(M.part({ profile: 'unknown' }).profile, undefined);
+});
+
+test('소품: 치수와 재료를 바꿔 책상에 올리고 공유해도 값과 배치가 유지된다', async () => {
+  const p = M.newProject('서재', false), lamp = M.useDef(p.library, CATALOG.find(e => e.name === '독서등'));
+  lamp.params = { ...lamp.params, W: 173, D: 309, H: 467, C: '#7262a0' };
+  const parts = M.partsOf(lamp), b = M.bounds(parts);
+  assert.deepEqual([b.W, b.D, b.H], [173, 309, 467]);
+  assert.ok(parts.some(q => q.color === '#7262a0'));
+  assert.deepEqual(M.cutList(parts).rows, []);
+  assert.deepEqual(M.buyList(parts, lamp), [{ name: '독서등', spec: '173×309×467', n: 1 }]);
+  p.items = [{ id: 'desk', def: defNamed(p, '책상').id, x: 1400, z: 1500, y: 0, rot: 0 },
+    { id: 'lamp', def: lamp.id, x: 1400, z: 1500, y: 730, rot: 90 }];
+  const copy = await M.decodeShare(await M.encodeShare(p));
+  assert.deepEqual(copy.items, p.items);
+  assert.deepEqual(M.partsOf(defNamed(copy, '독서등')), parts);
+  assert.equal(M.conflicts(copy).items.size, 0);
+  copy.items[1].y = 720;
+  assert.equal(M.conflicts(copy).items.get('lamp'), '겹침');
 });
 
 test('공유 링크: 왕복하면 배치·문·방 치수가 같고, 가구 목록에는 놓인 가구만 싣는다', async () => {
@@ -701,4 +782,351 @@ test('통로 보기: 돌린 가구, 넓이 = 사각형 넓이 합, 10m 방 시�
   big.items = Array.from({ length: 10 }, (_, i) => ({ ...big.items[i % big.items.length], id: 'i' + i, x: 800 + i * 900, z: 1500 + (i % 3) * 3000, rot: i * 20 }));
   const t = performance.now(); M.walk(big);
   assert.ok(performance.now() - t < 500, String(performance.now() - t));
+});
+
+test('여러 집: 예전 배치는 첫 집 1층에서 위치와 없앤 벽을 유지하고 미배치 방은 그대로 남는다', () => {
+  const a = M.sanitize({ room: {}, home: { x: -4100 } }), b = M.sanitize({ room: {}, home: {} });
+  const old = { v: 6, projects: [a, b, example()] };
+  old.openWalls = [M.housePlan(old).joins[0].seam];
+  const store = M.initHouses(M.readStore(old)), h = M.housePlan(store);
+  assert.equal(h.name, '집 1 · 1층'); assert.equal(h.x0, -4100);
+  assert.equal(h.joins[0].open, true); assert.equal(store.projects[2].home, undefined);
+  assert.equal(M.mergeStore(store, M.readStore(old)), 0);
+  assert.equal(store.houses.length, 1); assert.equal(store.openWalls.length, 1);
+});
+
+test('여러 집: 같은 위치에 배치해도 방·벽·통로·내보내기가 층마다 독립적이고 복사본 변경이 원본에 닿지 않는다', async () => {
+  const a = M.sanitize({ name: '아래 거실', room: {}, openings: [{ wall: 'N', pos: 600 }] }), b = M.sanitize({ room: {} });
+  const store = M.initHouses({ projects: [a, b], library: [] }), first = M.currentLevel(store);
+  M.placeRoom(store, a); M.placeRoom(store, b, a, 'E');
+  const downstairs = M.housePlan(store);
+  M.updateLevelWalls(store, downstairs, downstairs.joins[0]);
+  M.addLevel(store, false, '다락');
+  assert.equal(M.housePlan(store), null);
+  const second = M.currentLevel(store), c = M.placeRoom(store, a);
+  c.name = '윗방'; c.openings[0].pos = 1100;
+  assert.notEqual(c.id, a.id); assert.equal(a.openings[0].pos, 600);
+  assert.deepEqual(M.snapRoom(store.projects, c, 4100, 70), { level: second, x: 4100, z: 50 });
+  assert.equal(M.snapRoom(store.projects, c, 10, 10).level, second);
+  M.placeRoom(store, b, c, 'E');
+  const upstairs = M.housePlan(store);
+  assert.equal(upstairs.clash.size, 0); assert.equal(upstairs.joins.length, 1);
+  assert.equal(upstairs.joins[0].open, false);
+  assert.ok(M.walk(upstairs).area >= 12); assert.equal(M.walk(M.housePlan(store, first)).area, 0);
+  assert.equal(M.exportNodes(upstairs)[0].name, '집 1 · 다락');
+  assert.doesNotMatch(M.planSVG(upstairs), /아래 거실/);
+  assert.match(M.mergeRooms(a, c), /같은 층/);
+  assert.equal(M.reshapeRoom(c, { x: 2000, z: 1500, w: 2000, d: 1500 }, false).home.level, second);
+  const pair = M.splitRoom(c, 'v', 2500, '옆방');
+  assert.ok(pair.every(p => p.home.level === second)); assert.equal(M.mergeRooms(...pair).home.level, second);
+  M.updateLevelWalls(store, upstairs, upstairs.joins[0]);
+  M.addLevel(store, true, '새 집');
+  assert.equal(M.housePlan(store), null);
+  M.placeRoom(store, a); M.updateLevelWalls(store, M.housePlan(store));
+  assert.equal(store.openWalls.length, 2);
+  const restored = M.readStore(JSON.parse(M.dumpStore(store)));
+  assert.equal(M.housePlan(restored).name, '새 집 · 1층');
+  assert.equal(restored.houses[0].level, second);
+  for (const level of [first, second]) {
+    M.selectLevel(restored, level);
+    assert.equal(M.housePlan(restored).joins[0].open, true);
+  }
+  assert.equal((await M.decodeShare(await M.encodeShare(c))).home, undefined);
+});
+
+test('여러 집: 집과 층을 삭제하면 그 안의 방만 배치에서 빠지고 마지막 집과 층은 남긴다', () => {
+  const store = M.initHouses({ projects: [example()], library: [] });
+  const a = M.placeRoom(store, store.projects[0]);
+  M.addLevel(store, true, '다른 집');
+  const b = M.placeRoom(store, a);
+  M.addLevel(store, false, '지하');
+  const c = M.placeRoom(store, b);
+  M.removeLevel(store, false);
+  assert.ok(a.home && b.home && !c.home);
+  assert.equal(M.housePlan(store).rooms[0].id, b.id);
+  M.removeLevel(store, true);
+  assert.ok(a.home && !b.home && !c.home);
+  M.removeLevel(store, true); M.removeLevel(store, false);
+  assert.equal(store.houses.length, 1); assert.equal(store.projects.length, 3);
+  assert.equal(M.housePlan(store).rooms[0].id, a.id);
+});
+
+test('여러 집 백업: 빈 층도 가져오고 같은 이름·층 id·방 id가 겹쳐도 배치가 섞이지 않는다', () => {
+  const make = id => M.initHouses({ houses: [{ id, name: '우리 집', floors: [{ id: 'one', name: '1층' }] }],
+    library: [], projects: [M.sanitize({ id: 'r', room: {}, home: {} })] });
+  const store = make('a'), inc = make('b');
+  M.addLevel(inc, false, '2층');
+  const read = () => M.readStore(JSON.parse(M.dumpStore(inc)));
+  assert.equal(M.mergeStore(store, read()), 1);
+  assert.equal(M.mergeStore(store, read()), 0);
+  assert.equal(store.houses.length, 2); assert.notEqual(store.houses[0].name, store.houses[1].name);
+  assert.equal(M.housePlan(store).rooms.length, 1);
+  const target = store.houses[1];
+  M.selectLevel(store, target.level);
+  assert.equal(M.housePlan(store), null);
+  M.selectLevel(store, target.floors[0].id);
+  assert.equal(M.housePlan(store).rooms.length, 1);
+  assert.notEqual(store.projects[0].home.level, store.projects[1].home.level);
+});
+
+test('집 배치: 네 방향 모두 벽 하나 두께를 두고 붙으며, 음수 위치·끌기·겹침을 처리한다', () => {
+  const a = M.sanitize({ room: { w: 4200, d: 3600 }, home: { x: -225, z: 25 } }), b = M.sanitize({ room: { w: 2100, d: 1700 } });
+  const projects = [a, b];
+  for (const [side, dx, dz, wall] of [['N', 0, -1800, 'S'], ['S', 0, 3700, 'N'], ['E', 4300, 0, 'W'], ['W', -2200, 0, 'E']]) {
+    b.home = M.beside(b, a, side);
+    assert.deepEqual(b.home, { x: a.home.x + dx, z: a.home.z + dz });
+    assert.deepEqual(M.snapRoom(projects, b, b.home.x + 60, b.home.z - 30), b.home);
+    const h = M.housePlan({ projects });
+    assert.equal(h.clash.size, 0);
+    assert.equal(h.joins.length, 1);
+    assert.equal(M.connectingDoor(h.joins[0], b).wall, wall);
+    const shared = M.wallBoxes(h.room, [], [], h.walls).filter(x => x.inner);
+    assert.equal(shared.length, 1);
+    assert.equal(Math.min(shared[0].w, shared[0].d), M.WT);
+  }
+  b.home = { x: a.home.x + a.room.w + M.WT - 1, z: 25 };
+  assert.deepEqual(M.housePlan({ projects }).clash, new Set([a.id, b.id]));
+  assert.deepEqual(M.sanitize({ room: {}, home: { x: '값', z: 1e20 } }).home, { x: 0, z: 1e5 });
+});
+
+test('집 연결문: 한쪽에서만 달아도 양쪽으로 통하고 맞은편의 같은 문은 겹쳐 그리지 않는다', () => {
+  const a = M.sanitize({ room: {}, openings: [{ wall: 'N', pos: 1000 }], home: { x: 0, z: 0 } });
+  const b = M.sanitize({ room: {}, home: { x: 4100, z: 500 } }), plan = () => M.housePlan({ projects: [a, b] });
+  assert.ok(M.walk(plan()).area >= 12);
+  const j = plan().joins[0], door = M.connectingDoor(j, b);
+  assert.deepEqual(door, { wall: 'W', at: 0, pos: 800, w: 900 });
+  b.openings.push(M.fixOpening(b.room, door));
+  assert.equal(M.connectingDoor(plan().joins[0], a), null);
+  const shared = plan().joins[0].ops[0];
+  assert.deepEqual([shared.owner, shared.source], [b.id, b.openings[0].id], '다른 쪽에서 눌러도 원래 방의 문을 편집한다');
+  assert.equal(M.walk(plan()).area, 0);
+  assert.equal(M.walk(plan()).doors, 1, '방 사이의 문은 출발점이 아니다');
+  a.openings.push(M.fixOpening(a.room, { wall: 'E', pos: 1300 }));
+  assert.equal(plan().openings.length, 2);
+  assert.equal(plan().openings[0].at, 4050);
+  assert.ok(!plan().joins[0].invalid);
+  b.home.z += 10;
+  assert.ok(plan().joins[0].invalid, '서로 어긋나 겹친 문');
+  b.home.z = 1800;
+  assert.ok(plan().joins[0].invalid, '맞닿은 벽 끝에 걸친 문');
+  assert.equal(M.connectingDoor(plan().joins[0], a), null);
+});
+
+test('공유 벽 없애기: 두 방과 바닥을 유지하고 통로·평면도·3D에서 벽과 문·창문만 뺀다', () => {
+  const a = M.sanitize({ name: '거실', room: {}, home: { x: -4100, z: 300 }, openings: [{ wall: 'N', pos: 600 }, { wall: 'E', pos: 100, w: 500 }] });
+  const b = M.sanitize({ name: '주방', room: {}, home: { x: 0, z: 300 }, openings: [{ type: 'window', wall: 'W', pos: 1600 }] });
+  const store = { projects: [a, b], library: [] }, before = M.housePlan(store), raw = JSON.stringify(store.projects);
+  assert.ok(M.walk(before).area >= 12, '좁은 연결문으로는 지나갈 수 없다');
+  store.openWalls = M.openWallsOf(before, before.joins[0]);
+  const h = M.housePlan(store);
+  assert.deepEqual(h.rooms.map(r => [r.name, r.area]), [['거실', 12], ['주방', 12]]);
+  assert.deepEqual(h.floors, before.floors);
+  assert.equal(h.walls.length, 0);
+  assert.equal(M.connectingDoor(h.joins[0], b), null);
+  assert.deepEqual(h.openings.map(o => o.wall), ['N']);
+  assert.equal(M.walk(h).area, 0);
+  assert.doesNotMatch(M.planSVG(h), /#7db7d8/);
+  assert.ok(!M.exportNodes(h)[0].boxes.some(b => b.inner));
+  assert.equal(JSON.stringify(store.projects), raw);
+  store.openWalls = M.openWallsOf(h, h.joins[0]);
+  assert.deepEqual(M.housePlan(store), before, '벽을 복원하면 양쪽의 문·창문도 돌아온다');
+});
+
+test('공유 벽 없애기: ㄱ자에서 한 면씩 열고 두 면이 만난 모서리에 벽을 남기지 않는다', () => {
+  const a = M.sanitize({ room: { parts: [{ w: 5000, d: 2000 }, { w: 2000, d: 5000 }] }, home: {}, blocks: [{ x: 1500, z: 1500 }] });
+  const b = M.sanitize({ room: { w: 2900, d: 2900 }, home: { x: 2100, z: 2100 } });
+  const store = { projects: [a, b] }, toggle = dir => {
+    const h = M.housePlan(store);
+    store.openWalls = M.openWallsOf(h, h.joins.find(j => j.seam.dir === dir));
+    return M.housePlan(store);
+  };
+  assert.deepEqual(toggle('h').walls.map(w => w.dir), ['v']);
+  store.projects.reverse();
+  const both = toggle('v');
+  assert.equal(both.walls.length, 0); assert.equal(M.segs(both.room).length, 4);
+  assert.deepEqual(both.blocks, a.blocks);
+  assert.equal(M.mergeRooms(a, b).room.parts.length, 1);
+  assert.deepEqual(toggle('h').walls.map(w => w.dir), ['h']);
+  assert.equal(toggle('v').walls.length, 2);
+});
+
+test('공유 벽 없애기: 네 방이 만나는 곳에서 남겨 둔 두 벽 사이에 틈을 내지 않는다', () => {
+  const projects = [[0, 0], [4100, 0], [0, 3100], [4100, 3100]].map(([x, z]) => M.sanitize({ room: {}, home: { x, z } }));
+  const { joins } = M.housePlan({ projects }), openWalls = joins.filter(j => j.seam.dir === 'v').map(j => j.seam);
+  const two = M.housePlan({ projects, openWalls });
+  assert.equal(two.walls.length, 2);
+  assert.ok(M.exportNodes(two)[0].boxes.some(b => b.name === '벽' && b.x === 4000 && b.z === 3000));
+  const all = M.housePlan({ projects, openWalls: joins.map(j => j.seam) });
+  assert.equal(all.walls.length, 0); assert.deepEqual(M.cells(all.room).out, []);
+});
+
+test('공유 벽 없애기: 전체 백업의 방 id 변경·순서·다른 방 이동에 영향받지 않고 다른 이웃에게 넘어가지 않는다', () => {
+  const a = M.sanitize({ name: '거실', home: { x: -1000, z: -500 }, room: {} });
+  const b = M.sanitize({ name: '주방', home: { x: -1000, z: 2600 }, room: {} });
+  const store = { projects: [a, b], library: [] }, h = M.housePlan(store);
+  store.openWalls = M.openWallsOf(h, h.joins[0]);
+  const raw = JSON.parse(M.dumpStore(store)), restore = () => M.readStore(raw);
+  assert.equal(M.housePlan(restore()).walls.length, 0);
+  const dest = { projects: [M.sanitize({ ...a, home: { x: -9000, z: -10000 } })], library: [] };
+  assert.equal(M.mergeStore(dest, restore()), 2);
+  assert.equal(M.mergeStore(dest, restore()), 0);
+  assert.equal(dest.openWalls.length, 1); assert.equal(M.housePlan(dest).walls.length, 0);
+  assert.notEqual(dest.projects[1].id, a.id);
+  dest.projects[1].home = undefined; dest.projects[0].home = a.home;
+  assert.equal(M.housePlan(dest).walls.length, 1);
+  assert.equal(M.housePlan(M.readStore({ ...raw, openWalls: [null, {}, { ...raw.openWalls[0], s1: '값' }] })).walls.length, 1);
+  assert.equal(M.housePlan(M.readStore({ ...raw, v: 5, openWalls: undefined })).walls.length, 1);
+});
+
+test('공유 벽 없애기: 열린 구간에서 분할한 새 방은 이웃과 통하며 새로 생긴 벽은 닫혀 있다', () => {
+  const a = M.sanitize({ name: '거실', room: {}, home: {} }), b = M.sanitize({ name: '주방', room: {}, home: { x: 4100 } });
+  const h = M.housePlan({ projects: [a, b] }), open = M.openWallsOf(h, h.joins[0]);
+  const split = M.splitRoom(a, 'h', 1400, '식당'), parts = M.housePlan({ projects: [...split, b], openWalls: M.editedWalls(open, a, split) });
+  assert.equal(parts.joins.length, 3);
+  assert.deepEqual(parts.walls.map(w => w.dir), ['h']);
+  assert.equal(M.openWallsOf(parts).length, 2);
+  const merged = M.mergeRooms(split[1], split[0]), walls = M.editedWalls(M.openWallsOf(parts), split[1], merged, split[0]);
+  const again = M.housePlan({ projects: [merged, b], openWalls: walls });
+  assert.equal(again.walls.length, 0); assert.equal(M.openWallsOf(again).length, 1);
+});
+
+test('집 배치: ㄱ자 방의 빈 곳에 넣으면 두 면이 이어지고 창문이 있는 구간은 피한다', () => {
+  const a = M.sanitize({ room: { parts: [{ x: 0, z: 0, w: 5000, d: 2000 }, { x: 0, z: 0, w: 2000, d: 5000 }] }, home: {},
+    openings: [{ type: 'window', wall: 'S', at: 2000, pos: 2100, w: 1800 }] });
+  const b = M.sanitize({ room: { w: 2900, d: 2900 }, home: { x: 2100, z: 2100 } });
+  const h = M.housePlan({ projects: [a, b] });
+  assert.equal(h.clash.size, 0);
+  assert.equal(h.rooms[0].area, 16);
+  assert.equal(h.joins.length, 2);
+  assert.deepEqual(M.connectingDoor(h.joins.find(j => j.s.wall === 'S'), b), { wall: 'N', at: 0, pos: 1900, w: 900 });
+  assert.equal(h.openings[0].at, 2050);
+});
+
+test('집 전체 평면도·3D·백업: 원본을 보존하며 가구와 구조를 옮기고 방 단독 링크는 위치를 빼고 보낸다', async () => {
+  const a = example(), b = M.sanitize({ ...a, id: 'copy', name: '거실 <&>', room: { ...a.room, floor: '#abc123' },
+    walls: [{ dir: 'h', x: 100, z: 200, len: 800 }], blocks: [{ x: 300, z: 500 }] });
+  const store = { projects: [a, b, M.newProject('다른 방', false, a.library)], library: a.library };
+  assert.equal(M.housePlan(store), null);
+  a.home = { x: -4300, z: 0 }; b.home = { x: 0, z: 0 };
+  const before = M.dumpStore(store), h = M.housePlan(store), e = M.exportNodes(h), svg = M.planSVG(h);
+  assert.equal(h.room.w, 8500);
+  assert.deepEqual([h.items[6].x, h.blocks[0].x, h.walls[0].x], [a.items[0].x + 4300, 4600, 4400]);
+  assert.equal(new Set(h.items.map(i => i.id)).size, 12);
+  assert.equal(e.length, 13); assert.equal(e[7].x, h.items[6].x);
+  assert.match(svg, /거실 &#60;&#38;&#62;/); assert.match(svg, /#abc123/); assert.match(svg, /8500/);
+  assert.doesNotMatch(svg, /다른 방|<&>/);
+  assert.equal(M.dumpStore(store), before);
+  const restored = M.readStore(JSON.parse(before));
+  assert.deepEqual(M.housePlan(restored).rooms, h.rooms);
+  assert.equal(M.mergeStore(store, restored), 0);
+  assert.equal((await M.decodeShare(await M.encodeShare(a))).home, undefined);
+  assert.equal(M.readStore({ v: 4, projects: [example()] }).projects[0].home, undefined);
+});
+
+test('집에 놓인 방을 고치면 새 치수·가구가 반영되고, 집에서 빼도 방은 남는다', () => {
+  const a = example(), b = M.newProject('다른 방', false, a.library);
+  const s = { projects: [a, b], library: a.library };
+  a.home = M.beside(a); b.home = M.beside(b, a, 'S');
+  assert.equal(M.housePlan(s).joins[0].ops.length, 1);
+  s.library = s.library.filter(d => d.name !== '책상');
+  b.room.d = 2500;
+  s.projects[1] = M.sanitize(b);
+  const h = M.housePlan(s);
+  assert.equal(h.room.d, 6200);
+  assert.equal(h.items.length, a.items.length - 1, '다른 방에서 지운 공용 설계는 도면에서도 빠진다');
+  assert.doesNotMatch(M.planSVG(h), /NaN|undefined/);
+  delete a.home;
+  assert.equal(M.housePlan(s).rooms.length, 1);
+  assert.equal(s.projects.length, 2);
+  assert.equal(a.openings.length, 2);
+});
+
+test('집 모양 편집: 모서리와 벽 가운데를 빼서 ㄱ자·ㄷ자를 만들고 다시 채운다', () => {
+  const p = M.sanitize({ room: { w: 4000, d: 3000 }, home: { x: -100, z: 700 } });
+  const cut = { x: 1000, z: 0, w: 2000, d: 1600 }, area = r => M.housePlan({ projects: [r] }).rooms[0].area;
+  const elbow = M.reshapeRoom(p, { ...cut, x: 2000 }, false), u = M.reshapeRoom(p, cut, false);
+  assert.equal(area(elbow), 8.8); assert.equal(area(u), 8.8);
+  assert.equal(M.segs(elbow.room).length, 6); assert.equal(M.segs(u.room).length, 8);
+  assert.deepEqual(M.splitBand(u.room, 'v', 2000), [{ x: 1950, z: 1600, w: 100, d: 1400 }]);
+  const halves = M.splitRoom(u, 'v', 2000, '오른쪽');
+  assert.equal(M.housePlan({ projects: halves }).joins.length, 1);
+  assert.deepEqual(M.segs(M.mergeRooms(...halves).room), M.segs(u.room));
+  assert.match(M.splitRoom(u, 'h', 1000), /끊어/);
+  assert.ok(!M.inside(u.room, 2500, 300) && M.inside(u.room, 3400, 300));
+  assert.deepEqual(M.roomPoint(p.room, 3930, 1123), { x: 4000, z: 1100 });
+  assert.deepEqual(M.sanitize(JSON.parse(JSON.stringify(u))), u);
+  const filled = M.reshapeRoom(u, cut, true);
+  assert.equal(area(filled), 12); assert.equal(filled.room.parts.length, 1);
+  assert.match(M.reshapeRoom(p, { ...cut, d: 3000 }, false), /끊어/);
+  assert.match(M.reshapeRoom(p, { ...cut, x: 4000, z: 3000 }, true), /끊어/);
+  assert.match(M.reshapeRoom(p, { ...cut, w: 0 }, true), /양의 정수/);
+  assert.equal(area(M.reshapeRoom(p, { ...cut, x: 3500, w: 1000 }, false)), 11.2);
+  assert.equal(area(p), 12);
+});
+
+test('집 모양 편집: 왼쪽으로 늘려도 가구·기둥·벽·창문·밑그림의 집 좌표가 그대로다', () => {
+  const p = M.sanitize({ room: {}, home: { x: 100, z: 500 }, bg: { src: 'data:image/png;base64,AAAA', x: -15.5 },
+    library: [{ id: 'a', kind: 'box' }], items: [{ def: 'a', x: 500, z: 750 }], blocks: [{ x: 3000, z: 1600 }],
+    walls: [{ dir: 'h', x: 1000, z: 1000, len: 1500 }], openings: [{ wall: 'N', type: 'window', pos: 1200 }, { wall: 'E', pos: 1000 }] });
+  const box = { x: -1300, z: 900, w: 1400, d: 1200 }, q = M.reshapeRoom(p, box, true);
+  assert.equal(q.home.x, -1200); assert.equal(q.room.w, 5300);
+  assert.deepEqual([q.items[0].x, q.blocks[0].x, q.walls[0].x, q.openings[0].pos, q.openings[1].at, q.bg.x], [1800, 4300, 2300, 2500, 5300, 1284.5]);
+  assert.match(M.reshapeRoom(p, { ...box, x: 0, z: 0, w: 800 }, false), /가구/);
+  assert.match(M.reshapeRoom(p, { ...box, x: 2500, z: 1200 }, false), /기둥/);
+  assert.match(M.reshapeRoom(p, { ...box, x: 1100, z: 0, d: 600 }, false), /문이나 창문/);
+  assert.equal(p.items[0].x, 500);
+});
+
+test('방 분할과 병합: 두 방향 모두 집 외곽, 기존 문·창, 가구, 기둥을 보존하고 공유 벽과 연결문만 없앤다', () => {
+  const p = M.sanitize({ name: '거실', room: { w: 5000, d: 4000 }, home: { x: -500, z: 250 }, library: [{ id: 'd', kind: 'box' }],
+    items: [{ id: 'i', def: 'd', x: 500, z: 500 }, { id: 'j', def: 'd', x: 4300, z: 3450, rot: 45, y: 50 }],
+    blocks: [{ x: 3900, z: 2600 }], openings: [{ wall: 'N', pos: 800 }, { wall: 'S', type: 'window', pos: 3200 }] });
+  const original = JSON.stringify(p);
+  for (const dir of ['v', 'h']) {
+    const [a, b] = M.splitRoom(p, dir, 2100, '작은 방');
+    assert.deepEqual([a.id, a.name, b.name], [p.id, '거실', '작은 방']); assert.notEqual(b.id, p.id);
+    assert.deepEqual(b.home, dir === 'v' ? { x: 1650, z: 250 } : { x: -500, z: 2400 });
+    assert.deepEqual([a.items.length, b.items.length, b.blocks.length, b.openings.length], [1, 1, 1, 1]);
+    const store = { projects: [a, b], library: p.library }, h = M.housePlan(store);
+    assert.deepEqual([h.room.w, h.room.d, h.joins.length, h.clash.size], [5000, 4000, 1, 0]);
+    b.openings.push(M.fixOpening(b.room, M.connectingDoor(h.joins[0], b)));
+    const restored = M.readStore(JSON.parse(M.dumpStore(store)));
+    assert.equal(M.housePlan(restored).joins[0].ops.length, 1);
+    const q = M.mergeRooms(...restored.projects);
+    assert.equal(q.room.parts.length, 1); assert.equal(q.walls.length, 0);
+    assert.deepEqual([q.name, q.home, q.items, q.blocks, q.openings], [p.name, p.home, p.items, p.blocks, p.openings]);
+  }
+  assert.equal(JSON.stringify(p), original);
+});
+
+test('방 분할: 안쪽 벽의 문을 양쪽 중 열리는 쪽으로 옮기고 가로지르는 벽만 자른다', () => {
+  const p = M.sanitize({ room: {}, home: {}, walls: [{ dir: 'v', x: 2000, z: 0 }, { dir: 'h', x: 0, z: 2300 }],
+    openings: [{ wall: 'W', at: 2000, pos: 700 }, { wall: 'S', at: 2300, pos: 300 }] });
+  const [a, b] = M.splitRoom(p, 'v', 2000, '옆방');
+  assert.deepEqual([a.walls[0].len, b.walls[0].len, b.walls[0].x], [1950, 1950, 0]);
+  assert.deepEqual([a.openings[0].at, b.openings[0].at, b.openings[0].wall], [2300, 0, 'W']);
+  const h = M.housePlan({ projects: [a, b] });
+  assert.equal(h.joins[0].ops[0].pos, 700);
+  assert.deepEqual(M.mergeRooms(a, b).walls, [p.walls[1]]);
+  assert.match(M.splitRoom(p, 'v', 650), /문이나 창문/);
+  assert.match(M.splitRoom(p, 'v', 2050), /안쪽 벽/);
+  assert.match(M.splitRoom(p, 'v', 200), /500mm/);
+});
+
+test('방 병합: 어긋난 두 방의 외곽과 중복 id를 처리하고, 떨어진 방과 가구를 자르는 분할은 거절한다', () => {
+  const a = M.sanitize({ ...example(), home: { x: 0, z: 0 } }), b = M.sanitize({ ...a, id: 'b', home: { x: 0, z: 3700 } });
+  assert.match(M.splitRoom(a, 'v', 1500), /가구/);
+  a.room.floor = '#884433'; a.room.snap = 10; b.room.h = 2800;
+  const q = M.mergeRooms(a, b);
+  assert.deepEqual([q.room.floor, q.room.snap, q.room.h], ['#884433', 10, 2800]);
+  assert.equal(q.items.length, 12); assert.equal(new Set(q.items.map(i => i.id)).size, 12);
+  assert.equal(q.openings.length, 3);
+  b.home.x = 1300;
+  const shifted = M.mergeRooms(a, b);
+  assert.match(shifted, /공유 벽에 걸친/);
+  b.home.x = 800;
+  const joined = M.mergeRooms(a, b);
+  assert.deepEqual([joined.room.w, joined.room.d, joined.items[6].x, joined.items[6].z], [5000, 7300, a.items[0].x + 800, a.items[0].z + 3700]);
+  b.home.z += 500;
+  assert.match(M.mergeRooms(a, b), /공유 벽이 있는/);
 });

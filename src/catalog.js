@@ -1,7 +1,7 @@
 // 규격 가구: 한국에서 흔한 규격·대표 치수(어림). 데이터만 두고 생성기(model.js KINDS)로 만든다. params는 각 생성기 fields의 범위 안이어야 한다
 // 침대(bed)의 W·D는 프레임 전체이고 매트리스는 W−40 × D−90이라, 매트리스 규격 + 40 × 2000 + 90으로 적는다
 const C = { ply: '#d8b98b', oak: '#b88a5b', walnut: '#6b4a34', white: '#f0eee8', gray: '#9aa1a8', black: '#2d3035', fabric: '#7f909e', linen: '#ece8de', metal: '#c8cdd2', rug: '#c5b59f' }; // model.js COLORS와 같은 값
-export const CATS = ['침대', '소파·의자', '테이블·책상', '수납', '가전', '기타'];
+export const CATS = ['침대', '소파·의자', '테이블·책상', '수납', '가전', '조명', '식물·꽃', '장식', '책상 소품', '기타'];
 const bed = (name, w) => ({ cat: '침대', name, kind: 'bed', params: { W: w + 40, D: 2090 } });
 const sofa = (name, W) => ({ cat: '소파·의자', name, kind: 'sofa', params: { W } });
 const table = (name, W, D, H, o = {}) => ({ cat: '테이블·책상', name, kind: 'table', params: { W, D, H, ...o } });
@@ -9,15 +9,38 @@ const wardrobe = (W, doors) => ({ cat: '수납', name: `옷장 ${W}`, kind: 'cab
 const box = (cat, name, W, D, H, color) => ({ cat, name, kind: 'box', params: { W, D, H, C: color } });
 const appl = (name, W, D, H, color = C.white) => box('가전', name, W, D, H, color);
 
+const model = (cat, name, kind, W, D, H, C, C2) => ({ cat, name, kind, params: { W, D, H, C, C2 } });
+const storage = (name, W, D, H, shelves, doors, C, C2) => ({ cat: '수납', name, kind: 'cabinet', params: { W, D, H, shelves, doors, C, C2, plinth: 0 } });
+
 export const CATALOG = [
   bed('싱글 침대', 1000), bed('슈퍼싱글 침대', 1100), bed('더블 침대', 1400), bed('퀸 침대 (1500)', 1500), bed('킹 침대', 1600), bed('라지킹 침대', 1800),
+  { cat: '침대', name: '어린이 침대', kind: 'bed', params: { W: 940, D: 1690, frame: 180, mat: 150, head: 650, C: C.white } },
+  { cat: '침대', name: '저상형 패밀리 침대', kind: 'bed', params: { W: 2640, D: 2090, frame: 100, mat: 200, head: 480, C: C.fabric } },
+  { cat: '침대', name: '호텔형 킹 침대', kind: 'bed', params: { W: 1840, D: 2090, frame: 320, mat: 300, head: 1250, C: C.walnut } },
+  { cat: '침대', name: '원룸용 낮은 싱글 침대', kind: 'bed', params: { W: 1040, D: 2090, frame: 150, mat: 170, head: 450, C: C.ply } },
   sofa('1인 소파', 900), sofa('2인 소파', 1500), sofa('3인 소파', 2100), sofa('4인 소파', 2700),
   { cat: '소파·의자', name: '식탁 의자', kind: 'chair', params: { W: 450, D: 480, H: 850 } },
   { cat: '소파·의자', name: '사무용 의자', kind: 'chair', params: { W: 650, D: 650, H: 1100, seat: 470, C: C.black, C2: C.black } },
   box('소파·의자', '스툴', 350, 350, 450, C.oak),
+  model('소파·의자', '카우치 소파', 'sectional', 2700, 1600, 820, C.fabric, '#c4d0d2'),
+  model('소파·의자', '대형 코너 소파', 'sectional', 3250, 1950, 880, '#aa896c', '#e6d4bc'),
+  model('소파·의자', '라운지 암체어', 'sofa', 820, 860, 850, '#47756b', '#8cb0a1'),
+  model('소파·의자', '러브시트', 'sofa', 1320, 780, 760, '#af674e', '#e9a784'),
+  { cat: '소파·의자', name: '어린이 의자', kind: 'chair', params: { W: 340, D: 330, H: 590, seat: 310, C: C.ply, C2: '#e3ba5a' } },
+  { cat: '소파·의자', name: '아일랜드 바 의자', kind: 'chair', params: { W: 410, D: 420, H: 960, seat: 670, C: C.black, C2: C.oak } },
+  { cat: '소파·의자', name: '원목 벤치', kind: 'table', params: { W: 1200, D: 360, H: 440, top: 40, leg: 55, apron: 60, C2: C.oak } },
+  box('소파·의자', '패브릭 오토만', 620, 520, 410, C.fabric),
   table('2인 식탁', 800, 700, 750), table('4인 식탁', 1200, 800, 750), table('6인 식탁', 1800, 900, 750, { top: 30, leg: 70, inset: 60, apron: 80, C: C.walnut, C2: C.walnut }),
   table('책상 1200', 1200, 600, 730), table('책상 1400', 1400, 700, 730), table('책상 1600', 1600, 800, 730), table('책상 1800', 1800, 800, 730),
   table('거실 테이블', 1000, 500, 400, { leg: 40 }), table('화장대', 800, 400, 750, { C: C.white, C2: C.white }),
+  table('원룸용 책상', 900, 500, 730, { leg: 35, C: C.white, C2: C.ply }),
+  table('어린이 책상', 850, 550, 540, { C: C.ply, C2: '#799694' }),
+  table('스탠딩 책상', 1400, 750, 1080, { leg: 60, C: C.walnut }),
+  table('8인 식탁', 2200, 950, 750, { top: 40, leg: 85, apron: 85, C2: C.oak }),
+  table('소파 사이드 테이블', 420, 420, 520, { leg: 32, C: C.walnut, C2: C.walnut }),
+  table('좌식 테이블', 900, 600, 310, { top: 22, leg: 35, C: C.ply, C2: C.ply }),
+  table('현관 콘솔', 1100, 300, 800, { leg: 30, C: C.walnut }),
+  table('아일랜드 식탁', 1500, 800, 900, { top: 40, leg: 70, C: C.white, C2: C.oak }),
   wardrobe(800, 2), wardrobe(1000, 2), wardrobe(1200, 2), wardrobe(1600, 4),
   { cat: '수납', name: '책장', kind: 'cabinet', params: { W: 800, D: 300, H: 1800, shelves: 4, C: C.white } },
   { cat: '수납', name: '낮은 책장', kind: 'cabinet', params: { W: 800, D: 300, H: 1100, shelves: 2, C: C.white } },
@@ -26,9 +49,61 @@ export const CATALOG = [
   { cat: '수납', name: '협탁', kind: 'drawers', params: { W: 450, D: 400, H: 500, rows: 2, plinth: 0 } },
   { cat: '수납', name: '신발장', kind: 'cabinet', params: { W: 900, D: 350, H: 1100, shelves: 4, doors: 2, C: C.white } },
   { cat: '수납', name: 'TV장 2000', kind: 'cabinet', params: { W: 2000, D: 400, H: 450, shelves: 0, doors: 4, plinth: 0, C: C.white, C2: C.oak } },
+  storage('키 큰 팬트리장', 600, 550, 2150, 6, 2, C.white, C.white),
+  storage('주방 하부장', 800, 560, 850, 1, 2, C.white, '#8b9e90'),
+  storage('주방 상부장', 900, 310, 700, 1, 2, C.ply, C.white),
+  storage('홈카페 수납장', 1200, 450, 900, 2, 3, C.walnut, '#b9916b'),
+  storage('아일랜드 수납장', 1600, 760, 890, 1, 4, C.ply, C.white),
+  storage('장난감 정리장', 1100, 380, 680, 1, 0, C.ply, C.white),
+  storage('슬림 틈새장', 260, 400, 1750, 5, 0, C.white, C.white),
+  storage('침대 옆 오픈 협탁', 430, 360, 500, 1, 0, C.walnut, C.walnut),
+  storage('낮은 거실장', 1600, 390, 385, 0, 3, C.walnut, C.white),
+  model('수납', '스탠드 행거', 'rack', 1000, 450, 1600, C.black, C.oak),
+  model('수납', '어린이 옷걸이 행거', 'rack', 760, 380, 1050, C.white, C.ply),
+  { cat: '수납', name: '이동식 서랍장', kind: 'drawers', params: { W: 390, D: 500, H: 570, rows: 3, plinth: 0, C: C.white, C2: C.metal } },
   appl('양문형 냉장고', 910, 930, 1790, C.metal), appl('일반 냉장고', 600, 700, 1700, C.metal), appl('김치냉장고 (스탠드)', 700, 800, 1800, C.metal), appl('김치냉장고 (뚜껑)', 900, 650, 850),
   appl('드럼 세탁기', 700, 800, 1000), appl('통돌이 세탁기', 650, 700, 1050), appl('건조기', 700, 800, 1000), appl('식기세척기', 600, 600, 850),
   appl('스탠드 에어컨', 400, 400, 1800), appl('TV 55인치 (스탠드)', 1230, 250, 780, C.black), appl('TV 65인치 (스탠드)', 1450, 300, 900, C.black), appl('TV 75인치 (스탠드)', 1680, 350, 1030, C.black),
+  appl('미니 냉장고', 490, 520, 850, '#a2b9ad'), appl('의류 관리기', 600, 660, 1970, C.metal), appl('공기청정기', 340, 340, 650),
+  model('가전', '전자레인지', 'microwave', 490, 390, 290, C.white, '#394455'),
+  model('가전', '미니 오븐', 'microwave', 420, 350, 255, '#90b0ab', C.black),
+  model('가전', '오디오 스피커', 'speaker', 240, 310, 480, C.walnut, '#434650'),
+  model('가전', '톨보이 스피커', 'speaker', 250, 350, 1020, C.black, '#54565c'),
+
+  model('조명', '거실 플로어 스탠드', 'lamp', 420, 420, 1580, C.walnut, '#f4d6a1'),
+  model('조명', '슬림 장스탠드', 'lamp', 290, 290, 1720, C.black, C.linen),
+  model('조명', '침대 옆 무드등', 'lamp', 260, 260, 395, '#bf7755', '#ffdfaa'),
+  model('조명', '테이블 스탠드', 'lamp', 320, 320, 540, '#4c847e', '#f3edcf'),
+  model('조명', '독서등', 'taskLamp', 180, 320, 450, '#447569', '#ffe4a2'),
+  model('조명', '책상 LED 스탠드', 'taskLamp', 155, 430, 540, C.white, '#d7e7fb'),
+
+  model('식물·꽃', '미니 화분', 'plant', 160, 160, 210, C.white, '#51956d'),
+  model('식물·꽃', '테라코타 화분', 'plant', 380, 380, 700, '#cd815f', '#527d4b'),
+  model('식물·꽃', '대형 관엽식물', 'plant', 720, 700, 1550, '#ded5c6', '#2b7158'),
+  model('식물·꽃', '긴 창가 화분', 'plant', 600, 190, 340, '#927051', '#7ca852'),
+  model('식물·꽃', '테이블 꽃병', 'flowers', 240, 180, 380, '#98bdc8', '#ed987e'),
+  model('식물·꽃', '꽃다발 화병', 'flowers', 330, 280, 490, C.white, '#ce7d9a'),
+
+  model('장식', '노을 풍경 액자', 'art', 800, 35, 600, C.walnut, '#f9dcc0'),
+  model('장식', '바다 풍경 액자', 'art', 1100, 40, 470, C.white, '#bcdff0'),
+  model('장식', '탁상 사진 액자', 'frame', 160, 25, 210, C.oak, '#acc3ae'),
+  model('장식', '원목 전신 거울', 'frame', 500, 40, 1700, C.oak, '#c1d6df'),
+  model('장식', '벽걸이 거울', 'frame', 800, 30, 650, C.black, '#b4ccd8'),
+  model('장식', '소파 쿠션', 'cushion', 450, 170, 450, '#d79365', '#ffe8cd'),
+  model('장식', '등받이 쿠션', 'cushion', 600, 190, 340, '#6686ac', '#c8d9e8'),
+  model('장식', '베개', 'cushion', 650, 430, 130, C.linen, '#b2c4dc'),
+  model('장식', '좌식 방석', 'cushion', 490, 490, 70, '#51837b', '#cce0cd'),
+
+  model('책상 소품', '모니터 24인치', 'monitor', 540, 200, 415, C.white, '#4d7891'),
+  model('책상 소품', '모니터 27인치', 'monitor', 615, 220, 460, C.black, '#465678'),
+  model('책상 소품', '와이드 모니터 34인치', 'monitor', 815, 255, 480, C.black, '#426667'),
+  model('책상 소품', '노트북 14인치', 'laptop', 315, 225, 215, C.metal, '#506a9b'),
+  model('책상 소품', '노트북 16인치', 'laptop', 360, 255, 244, '#575d68', '#508584'),
+  model('책상 소품', '책 더미', 'books', 200, 270, 105, '#497975', '#d5835c'),
+  model('책상 소품', '잡지 묶음', 'books', 225, 300, 65, '#445276', '#d6a546'),
+  model('책상 소품', '탁상 스피커', 'speaker', 110, 120, 185, '#b48761', C.black),
+  model('책상 소품', '텐키리스 키보드', 'keyboard', 360, 140, 32, '#4b5263', C.white),
+  box('책상 소품', '데스크 매트', 800, 400, 4, '#587575'),
   box('기타', '업라이트 피아노', 1500, 600, 1250, C.walnut), box('기타', '행거', 1200, 500, 1800, C.metal),
   box('기타', '러그 1400×2000', 1400, 2000, 10, C.rug), box('기타', '러그 1600×2300', 1600, 2300, 10, C.rug), box('기타', '러그 2000×3000', 2000, 3000, 10, C.rug),
 ];

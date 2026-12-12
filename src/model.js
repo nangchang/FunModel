@@ -100,6 +100,19 @@ function chair(p) {
 const n = (k, label, v, min = 0, unit = 'mm', max = 20000) => ({ k, label, v, min, unit, max });
 const col = (k, label, v) => ({ k, label, v, color: true });
 const WDH = (W, D, H, m = 100) => [n('W', '가로', W, 100), n('D', '깊이', D, 100), n('H', '높이', H, m)];
+// 기성품의 모양은 부품마다 x·y·z 시작점과 끝점을 전체 치수의 %로 지정한다.
+// 경계를 먼저 반올림하면 홀수 치수에서도 맞닿은 부품 사이가 벌어지지 않는다. 재단 목록에서는 뺀다.
+function ready(label, W, D, H, [body, C], [detail, C2], pieces) {
+  const start = (pct, size) => Math.min(size - 1, Math.round(pct * size / 100)); // 끝에 붙은 부품도 최소 1mm 확보
+  return { label, ready: true, fields: [n('W', '가로', W, 100), n('D', '깊이', D, 20), n('H', '높이', H, 20), col('C', body, C), col('C2', detail, C2)],
+    build: p => pieces.map(([name, x0, x1, y0, y1, z0, z1, color = 'C', profile]) => {
+      const x = start(x0, p.W), y = start(y0, p.H), z = start(z0, p.D);
+      const piece = P(name, Math.round(x1 * p.W / 100) - x, Math.round(z1 * p.D / 100) - z, Math.round(y1 * p.H / 100) - y,
+        x, y, z, p[color] || color, true);
+      if (profile) piece.profile = profile;
+      return piece;
+    }) };
+}
 export const KINDS = {
   cabinet: { label: '수납장·책장', build: cabinet, fields: [...WDH(800, 350, 1800), n('T', '판재 두께', 18, 3, 'mm', 50), n('shelves', '선반', 4, 0, '개', 30), n('doors', '문', 0, 0, '개', 8), n('plinth', '걸레받이', 60), col('C', '몸통', c.ply), col('C2', '문', c.white)] },
   drawers: { label: '서랍장', build: drawers, fields: [...WDH(900, 450, 800), n('T', '판재 두께', 18, 3, 'mm', 50), n('rows', '서랍 단수', 4, 1, '단', 12), n('plinth', '걸레받이', 60), col('C', '몸통', c.ply), col('C2', '앞판', c.white)] },
@@ -108,6 +121,62 @@ export const KINDS = {
   sofa: { label: '소파', build: sofa, fields: [...WDH(2100, 900, 800, 400), n('arm', '팔걸이 폭', 180, 20, 'mm', 600), n('seat', '좌면 높이', 420, 200, 'mm', 800), col('C', '몸체', c.fabric), col('C2', '방석', c.linen)] },
   chair: { label: '의자', build: chair, fields: [...WDH(450, 480, 850, 300), n('seat', '좌면 높이', 450, 100, 'mm', 1200), col('C', '몸체', c.oak), col('C2', '등받이', c.oak)] },
   box: { label: '단순 상자', build: p => [P('본체', p.W, p.D, p.H, 0, 0, 0, p.C)], fields: [...WDH(600, 600, 600, 1), col('C', '재료', c.gray)] },
+  sectional: ready('카우치 소파', 2700, 1600, 820, ['몸체', c.fabric], ['방석', c.linen], [
+    ['받침', 0, 100, 0, 30, 0, 56], ['등받이', 0, 100, 30, 100, 0, 13, 'C', 'soft'], ['팔걸이 1', 0, 6, 30, 78, 13, 56, 'C', 'soft'], ['팔걸이 2', 94, 100, 30, 78, 13, 56, 'C', 'soft'],
+    ['방석 1', 6, 34, 30, 52, 13, 56, 'C2', 'soft'], ['방석 2', 35, 64, 30, 52, 13, 56, 'C2', 'soft'], ['방석 3', 65, 94, 30, 52, 13, 100, 'C2', 'soft'], ['발 받침', 65, 94, 0, 30, 56, 100],
+  ]),
+  rack: ready('스탠드 행거', 1000, 450, 1600, ['프레임', c.black], ['선반', c.oak], [
+    ['왼발', 0, 4, 0, 2, 0, 100], ['오른발', 96, 100, 0, 2, 0, 100], ['기둥 1', 0, 4, 2, 98, 46, 54], ['기둥 2', 96, 100, 2, 98, 46, 54],
+    ['옷걸이 봉', 0, 100, 98, 100, 46, 54], ['아래 선반', 4, 96, 8, 10, 4, 96, 'C2'],
+  ]),
+  lamp: ready('갓 스탠드', 400, 400, 1550, ['기둥', c.walnut], ['갓', '#f5dab2'], [
+    ['받침', 14, 86, 0, 4, 14, 86, 'C', 'cylinder'], ['기둥', 45, 55, 4, 75, 45, 55, 'C', 'cylinder'], ['갓', 0, 100, 75, 100, 0, 100, 'C2', 'shade'],
+  ]),
+  taskLamp: ready('독서등', 180, 320, 450, ['몸체', '#447569'], ['조명', '#ffe4a2'], [
+    ['받침', 6, 94, 0, 7, 0, 50, 'C', 'cylinder'], ['기둥', 43, 57, 7, 100, 10, 18, 'C', 'cylinder'], ['연결대', 43, 57, 92, 100, 18, 83],
+    ['전등갓', 0, 100, 72, 92, 56, 100], ['조명', 6, 94, 69, 72, 59, 97, 'C2'],
+  ]),
+  plant: ready('화분', 380, 380, 700, ['화분', '#cd815f'], ['잎', '#527d4b'], [
+    ['화분', 22, 78, 0, 33, 22, 78, 'C', 'pot'], ['테두리', 18, 82, 33, 38, 18, 82, 'C', 'cylinder'], ['흙', 22, 78, 38, 39, 22, 78, '#614738', 'cylinder'],
+    ['줄기', 46, 54, 39, 90, 46, 54, '#496743', 'cylinder'], ['잎 1', 0, 54, 46, 76, 31, 70, 'C2', 'round'], ['잎 2', 46, 100, 51, 83, 27, 69, 'C2', 'round'],
+    ['잎 3', 33, 64, 57, 92, 0, 57, '#658e50', 'round'], ['잎 4', 30, 76, 54, 86, 42, 100, 'C2', 'round'], ['잎 5', 27, 62, 64, 100, 32, 66, '#86a963', 'round'],
+  ]),
+  flowers: ready('꽃병', 240, 180, 380, ['화병', '#98bdc8'], ['꽃', '#ed987e'], [
+    ['화병', 24, 76, 0, 39, 12, 88, 'C', 'round'], ['목', 34, 66, 39, 52, 26, 74, 'C', 'cylinder'],
+    ['줄기 1', 35, 38, 52, 82, 38, 42, '#498166', 'cylinder'], ['줄기 2', 48, 51, 52, 90, 62, 66, '#498166', 'cylinder'], ['줄기 3', 62, 65, 52, 78, 37, 41, '#498166', 'cylinder'],
+    ['꽃 1', 0, 45, 69, 92, 5, 55, 'C2', 'round'], ['꽃 2', 36, 66, 83, 100, 52, 100, '#ffd581', 'round'], ['꽃 3', 54, 100, 65, 89, 0, 56, 'C2', 'round'],
+  ]),
+  frame: ready('액자·거울', 500, 35, 700, ['프레임', c.oak], ['안쪽', '#adc7d4'], [
+    ['프레임', 0, 100, 0, 100, 0, 80], ['안쪽', 5, 95, 4, 96, 80, 100, 'C2'],
+  ]),
+  art: ready('풍경 액자', 800, 35, 600, ['프레임', c.walnut], ['하늘', '#f9dcc0'], [
+    ['프레임', 0, 100, 0, 100, 0, 60], ['여백', 3, 97, 4, 96, 60, 70, c.white], ['하늘', 9, 91, 12, 88, 70, 80, 'C2'],
+    ['해', 61, 75, 58, 77, 80, 90, '#fc8c5a', 'round'], ['산', 9, 55, 26, 54, 80, 90, '#8b9bbe', 'round'], ['바다', 9, 91, 12, 33, 80, 100, '#496887'],
+  ]),
+  cushion: ready('쿠션·베개', 450, 160, 450, ['원단', '#d79365'], ['띠', c.linen], [
+    ['쿠션', 0, 100, 1, 99, 2, 98, 'C', 'soft'], ['띠', 37, 63, 0, 100, 0, 100, 'C2', 'soft'],
+  ]),
+  monitor: ready('모니터', 615, 220, 460, ['프레임', c.black], ['화면', '#465678'], [
+    ['받침', 27, 73, 0, 4, 0, 100], ['기둥', 45, 55, 4, 47, 30, 48], ['본체', 0, 100, 21, 100, 48, 70], ['화면', 2, 98, 26, 98, 70, 74, 'C2'],
+  ]),
+  laptop: ready('노트북', 340, 240, 230, ['본체', c.metal], ['화면', '#49678d'], [
+    ['본체', 0, 100, 0, 7, 0, 100], ['키보드', 5, 95, 7, 8, 11, 66, c.black], ['터치패드', 34, 66, 7, 8, 71, 95, c.gray],
+    ['덮개', 0, 100, 7, 100, 0, 4], ['화면', 3, 97, 12, 96, 4, 5, 'C2'],
+  ]),
+  keyboard: ready('키보드', 360, 140, 32, ['본체', c.gray], ['키캡', c.white], [
+    ['본체', 0, 100, 0, 52, 0, 100], ['숫자 행', 3, 97, 52, 100, 6, 21, 'C2'], ['윗글쇠', 3, 97, 52, 100, 24, 39, 'C2'],
+    ['가운데 글쇠', 3, 97, 52, 100, 42, 57, 'C2'], ['아랫글쇠', 3, 97, 52, 100, 60, 75, 'C2'], ['스페이스바', 26, 74, 52, 100, 78, 94, 'C2'],
+  ]),
+  books: ready('책 더미', 200, 270, 105, ['아래 표지', '#497975'], ['위 표지', '#d5835c'], [
+    ['책 1', 0, 100, 0, 35, 0, 100], ['책 2', 4, 91, 35, 61, 8, 95, c.linen], ['책 3', 7, 98, 61, 100, 5, 92, 'C2'],
+  ]),
+  speaker: ready('스피커', 180, 240, 320, ['몸체', c.walnut], ['전면', '#3d414a'], [
+    ['몸체', 0, 100, 0, 100, 0, 92], ['전면', 3, 97, 2, 98, 92, 96, 'C2'], ['트위터', 35, 65, 68, 86, 96, 100, c.metal, 'round'], ['우퍼', 17, 83, 13, 51, 96, 100, c.black, 'round'],
+  ]),
+  microwave: ready('전자레인지·오븐', 490, 390, 290, ['몸체', c.white], ['창', '#394455'], [
+    ['본체', 0, 100, 0, 100, 0, 90], ['창', 5, 76, 10, 90, 90, 94, 'C2'], ['손잡이', 69, 73, 18, 82, 94, 100, c.metal],
+    ['표시창', 81, 96, 66, 90, 90, 93, 'C2'], ['다이얼', 84, 93, 23, 39, 90, 98, c.gray, 'round'],
+  ]),
 };
 
 export const paramsOf = d => Object.fromEntries(KINDS[d.kind].fields.map(f => [f.k, f.color ? hex(d.params?.[f.k]) || f.v : num(d.params?.[f.k], f.v, f.min, f.max)]));
@@ -121,7 +190,7 @@ export function partsOf(def) {
 }
 export const part = p => ({ id: str(p.id, uid()), name: str(p.name, '부품'), w: num(p.w, 100, 1, 20000), d: num(p.d, 100, 1, 20000), h: num(p.h, 100, 1, 20000),
   x: num(p.x, 0, -20000, 20000), y: num(p.y, 0, 0, 20000), z: num(p.z, 0, -20000, 20000), rx: num(p.rx, 0, -180, 180), ry: num(p.ry, 0, -180, 180), rz: num(p.rz, 0, -180, 180),
-  color: hex(p.color) || c.ply, ...(p.hw && { hw: true }), ...(ROLES.includes(p.role) && { role: p.role }) });
+  color: hex(p.color) || c.ply, ...(p.hw && { hw: true }), ...(['round', 'soft', 'cylinder', 'pot', 'shade'].includes(p.profile) && { profile: p.profile }), ...(ROLES.includes(p.role) && { role: p.role }) });
 
 // 부품 회전: rx·ry·rz(도)를 부품 중심 기준으로 적용. x,y,z는 돌리기 전 상자의 최소 모서리 그대로다
 export function rotOf(p) { // 오일러 XYZ 회전 행렬(행 우선). three.js 기본 순서와 같아 mesh.rotation에 그대로 넣으면 일치한다
@@ -241,6 +310,349 @@ export function wallBoxes(room, openings, blocks = [], walls = []) { // kind: wa
   return out;
 }
 
+/* ---------- 집과 층: 층 id는 집을 통틀어 고유하다. 배치 전인 방은 어느 층에서나 고를 수 있다 ---------- */
+export const currentHouse = store => store.houses?.find(h => h.id === store.houseId);
+export const currentLevel = store => currentHouse(store)?.level;
+export function levelName(store, level = currentLevel(store)) {
+  const h = store.houses?.find(h => h.floors.some(f => f.id === level));
+  return h ? h.name + ' · ' + h.floors.find(f => f.id === level).name : '집 전체';
+}
+export function selectLevel(store, level) {
+  const h = store.houses.find(h => h.floors.some(f => f.id === level));
+  if (h) { store.houseId = h.id; h.level = level; }
+}
+export function initHouses(store) {
+  const houses = [], levels = new Set();
+  for (const h of Array.isArray(store.houses) ? store.houses : []) {
+    if (!h?.id || !Array.isArray(h.floors) || houses.some(q => q.id === str(h.id))) continue;
+    const floors = [];
+    for (const f of h.floors) if (f?.id && !levels.has(str(f.id))) {
+      const id = str(f.id);
+      levels.add(id); floors.push({ id, name: str(f.name, (floors.length + 1) + '층') });
+    }
+    if (floors.length) houses.push({ id: str(h.id), name: str(h.name, '집 ' + (houses.length + 1)), floors,
+      level: floors.some(f => f.id === h.level) ? h.level : floors[0].id });
+  }
+  if (!houses.length) { // 같은 예전 백업을 다시 읽어도 집과 층이 늘어나지 않게 한다.
+    const first = store.projects.find(p => p.home) || store.projects[0], id = first.id.slice(0, 55);
+    houses.push({ id: 'h-' + id, name: '집 1', floors: [{ id: 'f-' + id, name: '1층' }], level: 'f-' + id });
+  }
+  store.houses = houses;
+  if (!currentHouse(store)) store.houseId = houses[0].id;
+  for (const p of store.projects) if (p.home && !levels.has(p.home.level)) p.home = { ...p.home, level: houses[0].floors[0].id };
+  return store;
+}
+export function addLevel(store, newHouse, name) {
+  const f = { id: uid(), name: newHouse ? '1층' : name };
+  if (newHouse) store.houses.push({ id: uid(), name, floors: [f], level: f.id });
+  else currentHouse(store).floors.push(f);
+  selectLevel(store, f.id);
+}
+export function removeLevel(store, wholeHouse) {
+  const h = currentHouse(store);
+  if ((wholeHouse ? store.houses : h.floors).length === 1) return;
+  const removed = new Set(wholeHouse ? h.floors.map(f => f.id) : [h.level]);
+  if (wholeHouse) {
+    store.houses = store.houses.filter(q => q !== h); store.houseId = store.houses[0].id;
+  } else {
+    h.floors = h.floors.filter(f => !removed.has(f.id)); h.level = h.floors[0].id;
+  }
+  const ids = new Set();
+  for (const p of store.projects) if (removed.has(p.home?.level)) { ids.add(p.id); delete p.home; }
+  if (store.openWalls) store.openWalls = store.openWalls.filter(w => !ids.has(w.a) && !ids.has(w.b));
+}
+
+/* ---------- 집 배치: 방의 왼쪽 위 안쪽 모서리만 저장하고, 집을 볼 때 방마다 같은 만큼 옮긴다 ---------- */
+export const housePosition = ({ x, z, level }) => ({ x: num(x, 0, -1e5, 1e5), z: num(z, 0, -1e5, 1e5), ...(level && { level: str(level) }) });
+const horizontal = s => 'NS'.includes(s.wall);
+const opposite = { N: 'S', S: 'N', W: 'E', E: 'W' };
+const outer = s => s.at + ('SE'.includes(s.wall) ? WT : -WT);
+export function beside(p, base, side) { // ㄱ자 방도 가장 바깥에 실제로 있는 두 벽의 시작점을 맞춘다
+  if (!base) return { x: 0, z: 0 };
+  const edge = (r, wall) => segs(r.room).filter(s => s.wall === wall).reduce((a, b) => ('SE'.includes(wall) ? b.at > a.at : b.at < a.at) ? b : a);
+  const a = edge(base, side), b = edge(p, opposite[side]), across = outer(a) - b.at, along = a.s0 - b.s0;
+  return housePosition({ level: base.home.level, x: base.home.x + (horizontal(a) ? along : across), z: base.home.z + (horizontal(a) ? across : along) });
+}
+export function placeRoom(store, source, base, side) {
+  const level = currentLevel(store);
+  let p = source;
+  if (source.home) {
+    p = sanitize({ ...source, id: uid(), library: store.library });
+    store.projects.push(p);
+  }
+  p.library = store.library;
+  p.home = { ...beside(p, base, side), level };
+  return p;
+}
+export function snapRoom(projects, p, x, z) { // 벽 하나 두께를 두고 붙이거나 같은 방향 벽을 일렬로 맞춘다
+  const edges = segs(p.room), pos = { x, z }, out = { x: Math.round(x / 50) * 50, z: Math.round(z / 50) * 50 }, best = { x: 150, z: 150 };
+  for (const q of projects) if (q.home && q.home.level === p.home?.level && q !== p) for (const a of segs(q.room)) for (const b of edges) {
+    if (horizontal(a) !== horizontal(b)) continue;
+    const [k, t] = horizontal(a) ? ['z', 'x'] : ['x', 'z'];
+    if (a.s1 + q.home[t] + 2 * WT < b.s0 + pos[t] || a.s0 + q.home[t] - 2 * WT > b.s1 + pos[t]) continue;
+    const v = q.home[k] + (a.wall === b.wall ? a.at : outer(a)) - b.at, d = Math.abs(v - pos[k]);
+    if (d < best[k]) { best[k] = d; out[k] = v; }
+  }
+  return housePosition({ ...out, level: p.home?.level });
+}
+// 집 좌표의 같은 선에서 두 방이 계속 맞닿은 구간만 연다. a는 왼쪽 또는 위쪽 방이다.
+const sameJoin = (w, s) => w.a === s.a && w.b === s.b && w.dir === s.dir && w.at === s.at && w.s0 < s.s1 && s.s0 < w.s1;
+export function openWallsOf(plan, toggle) {
+  return (plan?.joins || []).filter(j => j.open !== (j === toggle)).map(j => j.seam);
+}
+export function updateLevelWalls(store, plan, toggle) {
+  const level = currentLevel(store), others = new Set(store.projects.filter(p => p.home && p.home.level !== level).map(p => p.id));
+  store.openWalls = [...(store.openWalls || []).filter(w => others.has(w.a) && others.has(w.b)), ...openWallsOf(plan, toggle)];
+}
+// 분할한 양쪽과 병합에 남은 방이 이웃과 맞닿는 구간은 그대로 연다. 실제로 이어지는 구간은 housePlan에서 추린다.
+export function editedWalls(walls = [], p, result, other) {
+  if (other) return walls.map(w => ({ ...w, a: w.a === other.id ? p.id : w.a, b: w.b === other.id ? p.id : w.b }));
+  if (!Array.isArray(result)) return walls;
+  return walls.flatMap(w => w.a === p.id || w.b === p.id ? [w, { ...w, [w.a === p.id ? 'a' : 'b']: result[1].id }] : [w]);
+}
+// ㄱ자 등의 공유 벽 두 개가 만나던 WT × WT 빈칸을 남기면 둘레 벽이 이 자리에 작은 기둥을 만든다.
+function openCorners(room, joins, merging = false) {
+  if (joins.length < 2) return [];
+  const ends = new Map(), out = [];
+  for (const { a, s, s0, s1, open } of joins) for (const start of [s0 - WT, s1]) {
+    const b = spanBox(s, start, start + WT, -WT, 0, 0, 0), key = b.x + ',' + b.z;
+    if (!ends.has(key)) ends.set(key, { b, color: a.floor, removed: 0, kept: 0 });
+    const end = ends.get(key);
+    if (open || merging) end.removed++; else end.kept++;
+  }
+  for (const { b, color, removed, kept } of ends.values()) {
+    if (removed < 2 || kept >= 2) continue; // 남은 벽끼리 이어지는 교차점은 채우지 않는다
+    const x = b.x + WT / 2, z = b.z + WT / 2;
+    if (!inside(room, x, z) && inside(room, b.x, z) && inside(room, b.x + WT, z)
+      && inside(room, x, b.z) && inside(room, x, b.z + WT)) out.push({ ...b, color });
+  }
+  return out;
+}
+export function housePlan(store, level = currentLevel(store)) {
+  const placed = store.projects.filter(p => p.home && (!level || p.home.level === level));
+  if (!placed.length) return null;
+  const x0 = Math.min(...placed.map(p => p.home.x)), z0 = Math.min(...placed.map(p => p.home.z));
+  const room = { w: 0, d: 0, h: 0, wall: placed[0].room.wall, parts: [] }, walls = [], blocks = [], items = [], openings = [], floors = [], joins = [], clash = new Set();
+  const rooms = placed.map((p, i) => {
+    const x = p.home.x - x0, z = p.home.z - z0, r = p.room, move = b => ({ ...b, x: b.x + x, z: b.z + z });
+    const along = s => horizontal(s) ? x : z, across = s => horizontal(s) ? z : x;
+    room.w = Math.max(room.w, x + r.w); room.d = Math.max(room.d, z + r.d); room.h = Math.max(room.h, r.h);
+    const parts = r.parts.map(move), inn = cells(r).inn.map(move), area = b => b.w * b.d, mid = inn.reduce((a, b) => area(a) >= area(b) ? a : b);
+    room.parts.push(...parts); floors.push(...inn.map(c => ({ ...c, color: r.floor, id: p.id })));
+    walls.push(...p.walls.map(move)); blocks.push(...p.blocks.map(move));
+    items.push(...p.items.filter(it => defOf(store, it)).map(it => ({ ...move(it), source: it.id, id: i + ':' + it.id }))); // 다른 방에서 공용 설계를 지웠을 수 있다
+    const edges = segs(r).map(s => ({ ...s, at: s.at + across(s), s0: s.s0 + along(s), s1: s.s1 + along(s) }));
+    const ops = p.openings.map(o => ({ ...o, owner: p.id, source: o.id, id: i + ':' + o.id, at: o.at + across(o), pos: o.pos + along(o) }));
+    return { id: p.id, name: p.name, floor: r.floor, x, z, parts, edges, ops, area: inn.reduce((n, c) => n + area(c), 0) / 1e6, mid };
+  });
+  // 벽을 없앤 구간도 바닥과 두 방의 연결은 유지한다. 문·창문은 원래 방에 남겨 복원할 수 있다.
+  for (const [i, a] of rooms.entries()) for (const b of rooms.slice(i + 1)) {
+    if (a.parts.some(p => b.parts.some(q => p.x < q.x + q.w + WT && q.x < p.x + p.w + WT && p.z < q.z + q.d + WT && q.z < p.z + p.d + WT))) {
+      clash.add(a.id); clash.add(b.id); continue;
+    }
+    for (const s of a.edges) for (const t of b.edges) {
+      if (s.wall !== opposite[t.wall] || outer(s) !== t.at) continue;
+      const s0 = Math.max(s.s0, t.s0), s1 = Math.min(s.s1, t.s1);
+      if (s0 >= s1) continue;
+      const at = (s.at + t.at) / 2, h = horizontal(s), gap = spanBox(s, s0, s1, -WT, 0, 0, 0);
+      room.parts.push(gap); floors.push({ ...gap, color: a.floor });
+      const [first, second] = 'SE'.includes(s.wall) ? [a, b] : [b, a], along = h ? x0 : z0;
+      const seam = { a: first.id, b: second.id, dir: h ? 'h' : 'v', at: at + (h ? z0 : x0), s0: s0 + along, s1: s1 + along };
+      const open = !!store.openWalls?.some(w => sameJoin(w, seam));
+      if (!open) walls.push({ id: 'join' + joins.length, dir: seam.dir, x: h ? s0 : at, z: h ? at : s0, len: s1 - s0 });
+      const join = { a, b, s, t, s0, s1, at, seam, open, ops: [] };
+      joins.push(join);
+      for (const [r, edge] of [[a, s], [b, t]]) for (const o of r.ops) {
+        if (!onSeg(edge, o) || o.pos >= s1 || o.pos + o.w <= s0) continue;
+        o.shared = true;
+        if (open) continue;
+        const other = join.ops.find(q => q.pos < o.pos + o.w && o.pos < q.pos + q.w);
+        if (o.pos < s0 || o.pos + o.w > s1 || other) {
+          if (!other || other.type !== o.type || other.pos !== o.pos || other.w !== o.w || other.h !== o.h || other.sill !== o.sill) join.invalid = true;
+        } else join.ops.push({ ...o, at });
+      }
+      openings.push(...join.ops);
+    }
+  }
+  const opened = joins.filter(j => j.open);
+  if (opened.length > 1) for (const c of openCorners(room, joins)) { room.parts.push(c); floors.push(c); }
+  // 선택 테두리가 없앤 벽을 가로지르지 않도록 열린 구간만 뺀다.
+  for (const { a, b, s, t, s0, s1 } of opened) for (const [r, edge] of [[a, s], [b, t]]) {
+    r.edges = r.edges.flatMap(e => e.wall !== edge.wall || e.at !== edge.at || e.s0 >= s1 || e.s1 <= s0 ? [e]
+      : [{ ...e, s1: s0 }, { ...e, s0: s1 }].filter(q => q.s0 < q.s1));
+  }
+  for (const r of rooms) openings.push(...r.ops.filter(o => !o.shared));
+  return { name: levelName(store, level), x0, z0, room, rooms, floors, joins, clash, walls, blocks, items, openings, library: store.library };
+}
+export function connectingDoor(join, p) { // 선택한 방의 둘레 벽에 달면 집에서는 양쪽이 함께 쓴다
+  const { a, b, s, t, s0, s1, ops } = join, [r, edge] = a.id === p.id ? [a, s] : [b, t];
+  if (join.open || join.invalid || ops.some(o => o.type === 'door')) return null;
+  let start = s0, len = 0, end = s0;
+  for (const o of [...ops].sort((a, b) => a.pos - b.pos).concat({ pos: s1, w: 0 })) {
+    if (o.pos - end > len) { start = end; len = o.pos - end; }
+    end = o.pos + o.w;
+  }
+  if (len < 600) return null;
+  const w = Math.min(900, len), pos = Math.round(start + (len - w) / 2);
+  return { wall: edge.wall, at: edge.at - (horizontal(edge) ? r.z : r.x), pos: pos - (horizontal(edge) ? r.x : r.z), w };
+}
+
+/* ---------- 집에서 방 모양 변경·병합·분할. 결과가 유효할 때만 화면에서 원본을 교체한다 ---------- */
+export function roomPoint(room, x, z) { // 가까운 방 모서리 또는 방의 끌기 격자
+  const snap = room.snap || 1, axis = (v, k, size) => {
+    const nearest = room.parts.flatMap(p => [p[k], p[k] + p[size]]).reduce((a, b) => Math.abs(v - a) < Math.abs(v - b) ? a : b);
+    return Math.abs(nearest - v) < 100 ? nearest : Math.round(v / snap) * snap;
+  };
+  return { x: axis(x, 'x', 'w'), z: axis(z, 'z', 'd') };
+}
+const intersectRect = (p, q) => {
+  const x = Math.max(p.x, q.x), z = Math.max(p.z, q.z);
+  return { x, z, w: Math.min(p.x + p.w, q.x + q.w) - x, d: Math.min(p.z + p.d, q.z + q.d) - z };
+};
+const nonempty = b => b.w > 0 && b.d > 0;
+export function splitBand(room, dir, at) {
+  const band = dir === 'v' ? { x: at - WT / 2, z: 0, w: WT, d: room.d } : { x: 0, z: at - WT / 2, w: room.w, d: WT };
+  return cells(room).inn.map(b => intersectRect(b, band)).filter(nonempty);
+}
+function subtractRect(p, q) {
+  const b = intersectRect(p, q);
+  if (!nonempty(b)) return [p];
+  return [{ ...p, d: b.z - p.z }, { ...p, z: b.z + b.d, d: p.z + p.d - b.z - b.d },
+    { ...b, x: p.x, w: b.x - p.x }, { ...b, x: b.x + b.w, w: p.x + p.w - b.x - b.w }].filter(nonempty);
+}
+function connected(parts) { // 꼭짓점만 닿으면 떨어진 것으로 본다
+  const seen = new Set(parts.slice(0, 1));
+  for (const a of seen) for (const b of parts) {
+    const { w, d } = intersectRect(a, b);
+    if (w >= 0 && d >= 0 && w + d > 0) seen.add(b);
+  }
+  return seen.size === parts.length;
+}
+// 가로로 이어진 칸을 세로로도 합친다. 얇은 띠(없앤 벽 등)는 이미 바닥인 쪽과 겹쳐 조각 최소 치수 500mm를 확보한다.
+function floorParts(parts) {
+  const rows = cells({ parts, w: 0, d: 0 }).inn, out = [];
+  for (const b of rows) {
+    const above = out.find(p => p.x === b.x && p.w === b.w && p.z + p.d === b.z);
+    if (above) above.d += b.d; else out.push(b);
+  }
+  for (const b of out) if (b.d < 500) {
+    for (const p of out) if (p.x <= b.x && b.x + b.w <= p.x + p.w) {
+      if (p.z + p.d === b.z) { b.z = p.z; b.d += p.d; }
+      else if (b.z + b.d === p.z) b.d += p.d;
+      if (b.d >= 500) break;
+    }
+  }
+  return out;
+}
+const floorArea = parts => cells({ parts, w: 0, d: 0 }).inn.reduce((n, p) => n + p.w * p.d, 0);
+const offsetOpening = (o, x, z) => ({ ...o, at: o.at + (horizontal(o) ? z : x), pos: o.pos + (horizontal(o) ? x : z) });
+function rebuiltRoom(p, floor) {
+  if (!floor.length) return '남는 바닥이 없습니다.';
+  const parts = floorParts(floor);
+  if (parts.length > 50 || p.walls.length > 100) return '방 조각 50개 또는 안쪽 벽 100개를 넘습니다.';
+  if (!connected(parts)) return '바닥이 끊어집니다. 각 방의 바닥이 하나로 이어지게 조정하세요.';
+  if (parts.some(b => b.w < 500 || b.d < 500)) return '남는 방 조각의 가로와 세로가 각각 500mm 이상이어야 합니다.';
+  const x = Math.min(...parts.map(b => b.x)), z = Math.min(...parts.map(b => b.z)), move = b => ({ ...b, x: b.x - x, z: b.z - z });
+  const home = { ...p.home, x: p.home.x + x, z: p.home.z + z }, w = Math.max(...parts.map(b => b.x + b.w)) - x, d = Math.max(...parts.map(b => b.z + b.d)) - z;
+  if (w > 30000 || d > 30000 || Math.max(Math.abs(home.x), Math.abs(home.z)) > 1e5) return '방 크기 30m 또는 집 위치 범위(±100m)를 넘습니다.';
+  const room = { ...p.room, w, d, parts: parts.map(move) }, walls = p.walls.map(move), blocks = p.blocks.map(move), items = p.items.map(move);
+  const openings = p.openings.map(o => offsetOpening(o, -x, -z)), edges = segs(room, walls);
+  if (openings.some(o => !edges.some(s => onSeg(s, o)))) return '문이나 창문이 걸립니다. 먼저 위치를 옮기세요.';
+  if (blocks.some(b => b.x < 0 || b.z < 0 || b.x + b.w > w || b.z + b.d > d)
+    || walls.some(b => b.x < 0 || b.z < 0 || b.x + (b.dir === 'h' ? b.len : 0) > w || b.z + (b.dir === 'v' ? b.len : 0) > d)) return '기둥이나 안쪽 벽이 방을 벗어납니다.';
+  // 복제한 방끼리 합치면 가구·벽·문이 같은 id일 수 있다. 삭제와 선택이 다른 물체까지 건드리지 않게 한다.
+  const ids = new Set();
+  for (const b of [...items, ...walls, ...blocks, ...openings]) {
+    if (ids.has(b.id)) b.id = uid();
+    ids.add(b.id);
+  }
+  const result = sanitize({ ...p, room, home, walls, blocks, items, openings, bg: p.bg && move(p.bg) });
+  if (result.openings.some((o, i) => o.at !== openings[i].at || o.pos !== openings[i].pos || o.w !== openings[i].w)) return '문이나 창문이 걸립니다. 먼저 위치를 옮기세요.';
+  result.library = p.library;
+  return result;
+}
+export function reshapeRoom(p, box, add) {
+  if (![box.x, box.z, box.w, box.d].every(Number.isInteger) || !nonempty(box)) return '가로와 세로를 양의 정수로 입력하세요.';
+  const parts = p.room.parts, floor = add ? [...parts, box] : parts.flatMap(b => subtractRect(b, box));
+  if (floorArea(floor) === floorArea(parts)) return '바닥 넓이가 바뀌지 않습니다. 영역을 조정하세요.';
+  if (!add) {
+    const hits = b => nonempty(intersectRect(b, box));
+    if (p.blocks.some(hits) || wallBoxes(p.room, [], [], p.walls).some(b => b.inner && hits(b))) return '기둥이나 안쪽 벽이 걸립니다. 먼저 위치를 옮기세요.';
+    const poly = rect(ZERO, box.x, box.z, box.x + box.w, box.z + box.d);
+    if (p.items.some(it => shape(p, it).parts.some(b => overlap(foot(b), poly)))) return '가구가 걸립니다. 먼저 위치를 옮기세요.';
+  }
+  return rebuiltRoom(p, floor);
+}
+
+export function mergeRooms(a, b) {
+  if (!a?.home || !b?.home || a.id === b.id) return '집에 배치한 서로 다른 두 방을 고르세요.';
+  if (a.home.level !== b.home.level) return '같은 집의 같은 층에 있는 방만 병합할 수 있습니다.';
+  const plan = housePlan({ projects: [a, b], library: a.library });
+  if (!plan.joins.length) return '공유 벽이 있는 두 방만 병합할 수 있습니다.';
+  if (plan.joins.some(j => j.invalid)) return '공유 벽에 걸친 문·창문을 정리한 뒤 병합하세요.';
+  if (a.bg && b.bg) return '밑그림이 두 장입니다. 남길 밑그림 한 장만 두고 병합하세요.';
+  const bg = a.bg ? a : b.bg ? b : null;
+  const walls = plan.walls.slice(0, a.walls.length + b.walls.length);
+  // 분할선에 잘렸던 같은 안쪽 벽은 공유 벽이 사라진 자리를 다시 잇는다.
+  for (const w of walls.slice(0, a.walls.length)) {
+    const k = w.dir === 'v' ? 'z' : 'x', t = k === 'x' ? 'z' : 'x';
+    const other = walls.slice(a.walls.length).find(q => q.id === w.id && q.dir === w.dir && q[t] === w[t] &&
+      (w[k] + w.len + WT === q[k] || q[k] + q.len + WT === w[k]));
+    if (other) { w[k] = Math.min(w[k], other[k]); w.len += WT + other.len; walls.splice(walls.indexOf(other), 1); }
+  }
+  return rebuiltRoom({ ...a, home: { ...a.home, x: plan.x0, z: plan.z0 }, room: { ...a.room, h: plan.room.h }, blocks: plan.blocks,
+    walls, items: plan.items.map(i => ({ ...i, id: i.source })),
+    openings: plan.openings.filter(o => !o.shared).map(o => ({ ...o, id: o.source })),
+    bg: bg && bgMove(bg.bg, [plan.x0 - bg.home.x, plan.z0 - bg.home.z]) }, [...plan.room.parts, ...openCorners(plan.room, plan.joins, true)]);
+}
+
+export function splitRoom(p, dir, at, name) { // at은 새 벽의 중심선. 왼쪽·위쪽 방의 id를 유지한다.
+  const v = dir === 'v', k = v ? 'x' : 'z', size = v ? 'w' : 'd', lo = at - WT / 2, hi = at + WT / 2;
+  if (!Number.isInteger(at) || lo < 500 || p.room[size] - hi < 500) return '벽 양쪽에 최소 500mm씩 남겨 주세요.';
+  const pieces = [0, 1].map(i => ({ ...p, items: [], walls: [], blocks: [], openings: [], id: i ? uid() : p.id, name: i ? name : p.name, bg: i ? null : p.bg }));
+  const side = x => x < at ? 0 : 1, crosses = (a, b) => a < hi && b > lo;
+  for (const it of p.items) {
+    const s = shape(p, it);
+    if (crosses(s['min' + k], s['max' + k])) return '분할선에 가구가 걸립니다. 가구나 분할선을 옮기세요.';
+    pieces[side(it[k])].items.push(it);
+  }
+  for (const b of p.blocks) {
+    if (crosses(b[k], b[k] + b[size])) return '분할선에 기둥이 걸립니다.';
+    pieces[side(b[k])].blocks.push(b);
+  }
+  for (const w of p.walls) {
+    if (w.dir === dir) {
+      if (w[k] === at) continue; // 같은 자리의 안쪽 벽은 공유 벽으로 바뀐다
+      if (Math.abs(w[k] - at) < WT) return '안쪽 벽과 너무 가깝습니다. 중심선을 맞추거나 분할선을 옮기세요.';
+      pieces[side(w[k])].walls.push(w);
+    } else {
+      const end = w[k] + w.len, start = Math.max(w[k], hi);
+      if (w[k] < lo) pieces[0].walls.push({ ...w, len: Math.min(end, lo) - w[k] });
+      if (end > hi) pieces[1].walls.push({ ...w, [k]: start, len: end - start });
+    }
+  }
+  if (pieces.some(q => q.walls.some(w => w.len < 300))) return '잘린 안쪽 벽의 길이가 300mm 미만입니다.';
+  for (const o of p.openings) {
+    if (horizontal(o) === v) {
+      if (crosses(o.pos, o.pos + o.w)) return '분할선에 문이나 창문이 걸립니다.';
+      pieces[side(o.pos)].openings.push(o);
+    } else if (o.at === at) {
+      const i = 'NW'.includes(o.wall) ? 1 : 0;
+      pieces[i].openings.push({ ...o, at: i ? hi : lo });
+    } else pieces[side(o.at)].openings.push(o);
+  }
+  const bounds = { x: 0, z: 0, w: p.room.w, d: p.room.d };
+  const rooms = pieces.map((q, i) => {
+    const clip = i ? { ...bounds, [k]: hi, [size]: p.room[size] - hi } : { ...bounds, [size]: lo };
+    return rebuiltRoom(q, p.room.parts.map(b => intersectRect(b, clip)).filter(nonempty));
+  });
+  const error = rooms.find(q => typeof q === 'string');
+  if (error) return error;
+  const plan = housePlan({ projects: rooms, library: p.library });
+  if (!plan.joins.length || floorArea(plan.room.parts) !== floorArea(p.room.parts)) return '분할선이 꺾인 모서리에 걸립니다. 위치를 조정하세요.';
+  return rooms;
+}
+
 /* ---------- 간섭 판정 ---------- */
 export const defOf = (proj, it) => proj.library.find(d => d.id === it.def);
 const spot = (it, x, z) => { const co = Math.cos(it.rot * DEG), si = Math.sin(it.rot * DEG); return [it.x + x * co + z * si, it.z - x * si + z * co]; }; // 가구 로컬(중심 기준) 점 → 방 좌표
@@ -308,6 +720,33 @@ export function conflicts(proj) {
   for (const it of proj.items) { const r = chk(it); if (r.why) items.set(it.id, r.why); r.doors.forEach(d => doors.add(d)); }
   return { items, doors };
 }
+
+export function place(proj, it, x, z) { // 벽·다른 가구·기둥 가장자리가 40mm 안이면 거기에 붙이고, 아니면 격자에 맞춘다
+  const s = shape(proj, it), g = proj.room.snap || 1;
+  const others = proj.items.filter(o => o !== it).map(o => shape(proj, o)), sg = segs(proj.room, proj.walls), face = s => s.at + (s.inner ? ('NW'.includes(s.wall) ? WT : -WT) / 2 : 0), wx = sg.filter(s => 'WE'.includes(s.wall)).map(face), wz = sg.filter(s => 'NS'.includes(s.wall)).map(face); // 모든 벽 면(안쪽 벽은 선 ± WT/2)
+  const fix = (c, lo, hi, edges) => { // lo·hi: 중심에서 양쪽 가장자리까지. 비스듬히 놓은 가구는 둘이 다를 수 있다
+    let best = 40, out = Math.round((c - lo) / g) * g + lo; // 붙을 데가 없으면 왼쪽·위쪽 끝을 격자에
+    for (const e of edges) for (const v of [e + lo, e - hi]) if (Math.abs(v - c) < best) { best = Math.abs(v - c); out = v; } // 자석이 격자보다 먼저: 격자에 걸려 오른쪽·아래쪽 벽을 놓치지 않게
+    return out;
+  };
+  return [fix(x, it.x - s.minx, s.maxx - it.x, [...wx, ...others.flatMap(o => [o.minx, o.maxx]), ...proj.blocks.flatMap(b => [b.x, b.x + b.w])]), fix(z, it.z - s.minz, s.maxz - it.z, [...wz, ...others.flatMap(o => [o.minz, o.maxz]), ...proj.blocks.flatMap(b => [b.z, b.z + b.d])])];
+}
+export function freeSpot(proj, it) { // 방 가운데에서 가까운 순으로 후보를 훑어 처음 나오는 빈자리
+  const s = shape(proj, it), { w, d } = proj.room, chk = checker(proj), c = [];
+  const axis = (lo, hi) => {
+    if (hi < lo - 1e-9) return []; // 직각 회전의 소수 오차로 딱 맞는 자리가 빠지지 않게
+    const out = [lo];
+    for (let v = lo + 100; v < hi - 1e-9; v += 100) out.push(v);
+    if (hi > lo + 1e-9) out.push(hi); // 격자에서 벗어나도 반대편 벽에 딱 붙는 위치를 본다
+    return out;
+  };
+  const xs = axis(it.x - s.minx, w - (s.maxx - it.x)), zs = axis(it.z - s.minz, d - (s.maxz - it.z));
+  for (const x of xs) for (const z of zs) c.push([x, z]);
+  c.sort((a, b) => Math.hypot(a[0] - w / 2, a[1] - d / 2) - Math.hypot(b[0] - w / 2, b[1] - d / 2));
+  c.push([w / 2, d / 2]); // 격자에서 못 찾으면 안내를 띄우기 전에 가운데도 검사한다
+  return c.find(([x, z]) => !chk({ ...it, x, z }).why);
+}
+
 // 부품 중심 좌표의 문 부채꼴·서랍 사각형을 부품 높이로 늘인 각기둥. 가구와 부품을 모두 돌린 뒤의 꼭짓점과 분리축을 구한다.
 function openingPrism(p, box) {
   const [w, h, d] = box.h, hinge = p.role === 'doorR' ? w : -w, len = p.z - BACK - 20;
@@ -390,7 +829,11 @@ export function cutList(parts) { // 세 치수를 큰 순으로 길이·폭·두
   return { rows, area: rows.reduce((s, r) => s + (r.T <= 40 ? r.L * r.W * r.n / 1e6 : 0), 0) };
 }
 export const colorName = v => COLORS.find(x => x[1] === v)?.[0] || v;
-export function buyList(parts) { // 사서 쓰는 것 → [{ name, spec, n }]: hw 부품, 경첩, 서랍 레일
+export function buyList(parts, def) { // 사서 쓰는 것 → [{ name, spec, n }]: hw 부품, 경첩, 서랍 레일
+  if (KINDS[def?.kind]?.ready) { // 모양을 나타내는 잎·줄기 등을 따로 주문하지 않는다
+    const { W, D, H } = paramsOf(def);
+    return [{ name: def.name, spec: [W, D, H].join('×'), n: 1 }];
+  }
   const m = new Map(), add = (name, spec, n = 1) => { const k = name + '|' + spec, r = m.get(k) || { name, spec, n: 0 }; r.n += n; m.set(k, r); };
   for (const p of parts) if (p.hw) add(p.name.replace(/\s*\d+$/, ''), [p.w, p.d, p.h].sort((a, b) => b - a).join('×')); // 큰 치수부터: 세운 손잡이와 눕힌 손잡이가 한 줄
   for (const p of parts) if (p.role === 'doorL' || p.role === 'doorR') add('경첩', '', p.h <= 900 ? 2 : p.h <= 1600 ? 3 : p.h <= 2000 ? 4 : 5); // 문 높이 기준 어림
@@ -441,7 +884,7 @@ export function exportNodes(proj, def) {
   const node = (d, x = 0, z = 0, rot = 0, y = 0) => { const parts = partsOf(d), b = bounds(parts); return { name: d.name, x, y, z, rot, boxes: parts.map(p => ({ ...p, x: p.x - b.cx, z: p.z - b.cz })) }; };
   if (def) return [node(def)];
   const { room } = proj, walls = wallBoxes(room, proj.openings, proj.blocks, proj.walls).filter(b => b.kind !== 'glass').map(b => ({ ...b, name: b.kind === 'block' ? '기둥' : '벽', color: room.wall }));
-  return [{ name: '방', x: 0, z: 0, rot: 0, boxes: [...cells(room).inn.map(c => ({ name: '바닥', x: c.x, y: -50, z: c.z, w: c.w, d: c.d, h: 50, color: room.floor })), ...walls] }, ...proj.items.map(it => node(defOf(proj, it), it.x, it.z, it.rot, it.y))];
+  return [{ name: proj.rooms ? proj.name : '방', x: 0, z: 0, rot: 0, boxes: [...(proj.floors || cells(room).inn).map(c => ({ name: '바닥', x: c.x, y: -50, z: c.z, w: c.w, d: c.d, h: 50, color: c.color || room.floor })), ...walls] }, ...proj.items.map(it => node(defOf(proj, it), it.x, it.z, it.rot, it.y))];
 }
 const xml = s => String(s).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
 // 꼭짓점 번호 = X비트 + 2·Y비트 + 4·Z비트. 면마다 바깥에서 볼 때 반시계: -Z +Z -Y +Y -X +X
@@ -518,7 +961,11 @@ export function planSVG(proj) {
   const label = (t, x, y, fs, w = 400) => `<text x="${r1(x)}" y="${r1(y)}" font-size="${r1(fs)}" font-weight="${w}" text-anchor="middle" dominant-baseline="central" paint-order="stroke" stroke="#fff" stroke-width="${r1(fs / 4)}" stroke-linejoin="round">${xml(t)}</text>`;
   const items = proj.items.map(it => [defOf(proj, it), shape(proj, it), it]).sort((a, b) => a[1].y1 - b[1].y1);
   const feet = items.map(([d, s]) => `<polygon points="${P(s.poly)}" fill="${partsOf(d)[0]?.color || '#ccc'}"/>`).join('');
-  const names = items.map(([d, s, it]) => label(d.name, it.x, it.z - u, 1.8 * u, 600) + label(`${Math.round(s.b.W)} × ${Math.round(s.b.D)}`, it.x, it.z + u, 1.4 * u)).join('');
+  const names = proj.rooms ? proj.rooms.map(({ name, area, mid: b }) => {
+    const x = b.x + b.w / 2, z = b.z + b.d / 2, t = Math.min(u, b.w / 10, b.d / 5);
+    return label(name, x, z - t, Math.min(2 * t, b.w * .9 / name.length), 700) + label(area.toFixed(1) + ' m²', x, z + t, 1.5 * t);
+  }).join('')
+    : items.map(([d, s, it]) => label(d.name, it.x, it.z - u, 1.8 * u, 600) + label(`${Math.round(s.b.W)} × ${Math.round(s.b.D)}`, it.x, it.z + u, 1.4 * u)).join('');
   let lines = '', texts = '';
   const dim = (sg, s0, s1, off) => { // 벽 sg({ wall, at })의 구간 s0~s1을 벽 바깥 off에: 치수선, 양 끝 눈금, 가운데 숫자(세로 벽은 돌려 쓴다)
     if (s1 - s0 < 1) return;
@@ -526,7 +973,7 @@ export function planSVG(proj) {
     lines += `M${pt(s0, off)}L${pt(s1, off)}M${pt(s0, off - u)}L${pt(s0, off + u)}M${pt(s1, off - u)}L${pt(s1, off + u)}`;
     texts += `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central"${'WE'.includes(sg.wall) ? ` transform="rotate(-90 ${x} ${y})"` : ''}>${Math.round(s1 - s0)}</text>`;
   };
-  for (const sg of segs(room, proj.walls)) { // 개구부가 붙은 벽 조각(안쪽 벽의 면 포함)마다 그 조각의 양 끝 기준
+  for (const sg of proj.rooms ? [] : segs(room, proj.walls)) { // 집 전체에서는 방 사이에 치수선이 겹쳐 전체 치수만 표시한다
     const ops = proj.openings.filter(o => onSeg(sg, o));
     if (!ops.length) continue;
     const cuts = [...new Set([sg.s0, ...ops.flatMap(o => [o.pos, o.pos + o.w]), sg.s1])].sort((a, b) => a - b);
@@ -534,7 +981,7 @@ export function planSVG(proj) {
   }
   dim({ wall: 'N', at: 0 }, 0, room.w, WT + 6 * u); dim({ wall: 'W', at: 0 }, 0, room.d, WT + 6 * u); // 전체(감싸는 크기)
   const g = proj.bg, under = g ? `<image href="${xml(g.src)}" x="${r1(g.x)}" y="${r1(g.z)}" width="${r1(g.w)}" height="${r1(g.w * g.ar)}" opacity="${g.op}" preserveAspectRatio="none"/>` : ''; // 밑그림: 바닥 위·가구 아래
-  return svg(room.w + 2 * o, room.d + 2 * o, 2.2 * u, `<g transform="translate(${r1(o)} ${r1(o)})">${room.parts.map(p => `<rect x="${p.x}" y="${p.z}" width="${p.w}" height="${p.d}" fill="${room.floor}"/>`).join('')}${under}${walls}
+  return svg(room.w + 2 * o, room.d + 2 * o, 2.2 * u, `<g transform="translate(${r1(o)} ${r1(o)})">${(proj.floors || room.parts).map(p => `<rect x="${p.x}" y="${p.z}" width="${p.w}" height="${p.d}" fill="${p.color || room.floor}"/>`).join('')}${under}${walls}
 <path d="${doors}" fill="none" stroke="#3a424b" stroke-width="${r1(u / 8)}" stroke-dasharray="${r1(u)} ${r1(u * .7)}"/><g stroke="#3a424b" stroke-width="${r1(u / 12)}" stroke-linejoin="round">${feet}</g>${names}
 <path d="${lines}" fill="none" stroke="#b86e00" stroke-width="${r1(u / 8)}"/>${texts}<text x="${r1(-WT)}" y="${r1(room.d + WT + 8.5 * u)}" font-size="${r1(2.6 * u)}" font-weight="600">${xml(proj.name)} · 단위 mm</text></g>`);
 }
@@ -565,7 +1012,8 @@ export function sanitize(raw) { // 저장본·불러온 JSON을 믿지 않고 �
     .map(d => ({ id: str(d.id, uid()), name: str(d.name, '가구'), kind: d.kind, ...(d.kind === 'custom' ? { parts: arr(d.parts).map(part) } : { params: paramsOf(d) }) }));
   const bg = fixBg(raw.bg), items = arr(raw.items).filter(i => library.some(d => d.id === String(i.def))).map(i => ({ id: str(i.id, uid()), def: String(i.def), x: half(i.x), y: num(i.y, 0, 0, 6000), z: half(i.z), rot: turn(i.rot) }));
   const walls = arr(raw.walls).slice(0, 100 /* 남이 준 링크라 막는다 */).map(w => fixWall(room, w)); // 안쪽 벽. 없으면(예전 저장본) 빈 목록
-  return { id: str(raw.id, uid()), name: str(raw.name, '방'), room, walls, openings: arr(raw.openings).map(o => fixOpening(room, o, walls)), blocks: arr(raw.blocks).map(b => fixBlock(room, b)), ...(bg && { bg }), library, items };
+  const home = raw.home && typeof raw.home === 'object' && !Array.isArray(raw.home) && housePosition(raw.home);
+  return { id: str(raw.id, uid()), name: str(raw.name, '방'), room, walls, openings: arr(raw.openings).map(o => fixOpening(room, o, walls)), blocks: arr(raw.blocks).map(b => fixBlock(room, b)), ...(bg && { bg }), library, items, ...(home && { home }) };
 }
 // 가구 목록은 방과 따로 하나만 둔다(모든 방이 같이 쓴다). 방에 딸려 온 목록(백업 파일·v1 저장본)을 거기에 합친다:
 // 내용이 같은 가구는 있던 것을 쓰고, id만 겹치고 내용이 다르면 새 id로 넣는다. p.items의 def도 따라 바꾼다
@@ -583,31 +1031,76 @@ export function adopt(library, p) {
 }
 // 규격 가구 { name, kind, params } → 공용 목록의 가구. sanitize가 만드는 모양(키 순서·채운 params)과 같게 만들어 견준다
 const defOfEntry = ({ name, kind, params }) => ({ id: uid(), name, kind, params: paramsOf({ kind, params }) });
-export const findDef = (library, e) => { const d = defOfEntry(e); return library.find(x => same(x, d)); }; // 내용이 같은 가구(없으면 undefined)
+export const findDef = (library, e) => { const d = defOfEntry(e); return library.find(x => x.name === d.name && same(x, d)); }; // 내용이 같은 가구(없으면 undefined)
 export function useDef(library, e) { return findDef(library, e) || library[library.push(defOfEntry(e)) - 1]; } // 있으면 그것, 없으면 새 id로 넣는다
-/* ---------- 저장본 = 전체 백업 파일: { v, cur, library, projects(방마다 library 없음), cut } ---------- */
-export const VER = 4; // 저장본 형식 버전(3: 방에 blocks·bg, 4: room.parts와 개구부의 at·절대 pos, 안쪽 벽 walls). 더 큰 v는 더 새 앱이 쓴 것이라 읽지 않는다
+/* ---------- 저장본 = 전체 백업 파일: { v, cur, library, projects(방마다 library 없음), houses, houseId, openWalls, cut } ---------- */
+export const VER = 7; // 3: blocks·bg, 4: room.parts·개구부 at·walls, 5: 기성품 생성기·부품 profile과 home, 6: openWalls, 7: 집·층
 export const dumpStore = s => JSON.stringify({ v: VER, ...s, projects: s.projects.map(({ library, ...p }) => p) });
 export function readStore(s) { // 저장본·전체 백업(v1: v 없음, 방마다 library) → { cur, library, projects, cut }. 더 새 버전이면 { newer: true }, 못 읽으면 null
   if (s?.v > VER) return { newer: true };
   if (!Array.isArray(s?.projects)) return null;
   const library = [], projects = s.projects.map(p => sanitize({ library: s.library, ...p })).filter(Boolean).map(p => adopt(library, p));
-  return projects.length ? { cur: s.cur, library, projects, cut: cutOpts(s.cut) } : null;
+  if (!projects.length) return null;
+  const store = { cur: s.cur, library, projects, cut: cutOpts(s.cut) };
+  if (s.houses) initHouses(Object.assign(store, { houses: s.houses, houseId: s.houseId }));
+  if (Array.isArray(s.openWalls) && s.openWalls.length) {
+    const ids = new Set(projects.filter(p => p.home).map(p => p.id));
+    const walls = s.openWalls.filter(w => w && ids.has(w.a) && ids.has(w.b) && w.a !== w.b && ['h', 'v'].includes(w.dir)
+      && [w.at, w.s0, w.s1].every(Number.isInteger) && w.s0 < w.s1);
+    if (walls.length) {
+      const levels = new Set(projects.filter(p => p.home).map(p => p.home.level));
+      store.openWalls = [...levels].flatMap(level => openWallsOf(housePlan({ ...store, openWalls: walls }, level)));
+    }
+  }
+  return store;
+}
+export function uniqueName(list, base) {
+  let name = base;
+  for (let i = 2; list.some(q => q.name === name); i++) name = base.slice(0, 50) + ' (' + i + ')';
+  return name;
+}
+function mergeHouses(store, inc) {
+  if (!inc.houses && store.houses && inc.projects.some(p => p.home)) initHouses(inc);
+  if (!inc.houses) return;
+  if (!store.houses) initHouses(store);
+  const levels = new Map();
+  for (const h of inc.houses) {
+    let dest = store.houses.find(q => q.id === h.id);
+    if (!dest) {
+      dest = { id: h.id, name: uniqueName(store.houses, h.name), floors: [] };
+      store.houses.push(dest);
+    }
+    for (const f of h.floors) {
+      let id = f.id;
+      for (let i = 2; store.houses.some(q => q !== dest && q.floors.some(e => e.id === id)); i++) id = f.id.slice(0, 50) + '-' + i;
+      levels.set(f.id, id);
+      if (!dest.floors.some(e => e.id === id)) dest.floors.push({ id, name: uniqueName(dest.floors, f.name) });
+    }
+    dest.level ||= levels.get(h.level);
+  }
+  for (const p of inc.projects) if (p.home) p.home.level = levels.get(p.home.level);
 }
 export function mergeStore(store, inc) { // 읽은 전체 백업(readStore)을 지우지 않고 더한다 → 더한 방 수. 가구는 adopt로 합친 뒤 견줘야 같은 방이 같게 보인다
-  const key = p => JSON.stringify({ ...p, id: 0, library: 0 }), n = store.projects.length;
+  mergeHouses(store, inc);
+  const key = p => JSON.stringify({ ...p, id: 0, library: 0 }), n = store.projects.length, ids = new Map();
   for (const p of inc.projects) {
     adopt(store.library, p);
-    if (store.projects.some(q => key(q) === key(p))) continue; // 같은 백업을 두 번 불러와도 방이 늘지 않게
+    const existing = store.projects.find(q => key(q) === key(p)), id = p.id;
+    if (existing) { ids.set(id, existing.id); continue; } // 같은 백업을 두 번 불러와도 방이 늘지 않게
     if (store.projects.some(q => q.id === p.id)) p.id = uid();
+    ids.set(id, p.id);
     store.projects.push(p);
+  }
+  for (const w of inc.openWalls || []) {
+    const seam = { ...w, a: ids.get(w.a), b: ids.get(w.b) };
+    if (!store.openWalls?.some(q => sameJoin(q, seam))) (store.openWalls ||= []).push(seam);
   }
   return store.projects.length - n;
 }
 /* ---------- 공유 링크: #room= 뒤에 base64url(deflate-raw(JSON { v, ...방 })). 방에는 놓인 가구의 정의만 싣는다 ---------- */
 const MAXSHARE = 2e6; // 남이 준 링크라 압축을 풀 때 이 크기(바이트)에서 끊는다
 export async function encodeShare(proj) { // → 해시 뒤에 붙일 문자열. 압축을 못 하는 브라우저(deflate-raw가 없는 Chromium 103 전 포함)면 null
-  const used = new Set(proj.items.map(i => i.def)), json = JSON.stringify({ v: VER, ...proj, bg: undefined /* 밑그림은 링크가 너무 길어져 뺀다 */, library: proj.library.filter(d => used.has(d.id)) });
+  const used = new Set(proj.items.map(i => i.def)), json = JSON.stringify({ v: VER, ...proj, home: undefined, bg: undefined /* 밑그림은 링크가 너무 길어져 뺀다 */, library: proj.library.filter(d => used.has(d.id)) });
   let buf;
   try { buf = new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); } catch { return null; }
   let bin = '';

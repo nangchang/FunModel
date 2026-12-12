@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 // macOS Firefox의 앱 데이터 경로를 테스트 전용으로 둔다. 기본 사용자 프로필과 함께 쓰지 않는다.
 const firefoxEnv = process.platform === 'darwin' ? { ...process.env,
   MOZ_APP_DATA: resolve('test-results/firefox-app'), MOZ_LOCAL_APP_DATA: resolve('test-results/firefox-local') } : undefined;
-const compatible = { testMatch: ['compat.spec.mjs', 'smoke.spec.mjs'], grep: /compat\.spec\.mjs|@storage/ };
+const compatible = { testMatch: ['compat.spec.mjs', 'smoke.spec.mjs'], grep: /compat\.spec\.mjs|@storage|@render/ };
 
 export default defineConfig({
   testDir: 'tests/e2e',

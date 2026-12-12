@@ -12,13 +12,13 @@ This file provides guidance to coding agents when working with code in this repo
 npm start                                              # python3 serve.py → http://localhost:5173
 npm test                                               # node --test (tests/*.test.mjs)
 node --test --test-name-pattern="adopt" tests/model.test.mjs   # 이름으로 테스트 하나만
-npm run test:e2e                                       # Chromium 전체 화면 검증 + Firefox·WebKit 저장·공유·백업 호환성 검증
+npm run test:e2e                                       # Chromium 전체 화면 검증 + Firefox·WebKit 렌더링·저장·공유·백업 호환성 검증
 ```
 
 - 빌드·번들러·린터가 없고 런타임 의존성이 없다(개발용으로 Playwright 하나). 정적 ES 모듈을 `index.html`의 importmap(`three` → `vendor/three.module.min.js`)으로 바로 연다. `file://`로는 모듈이 안 열리므로 서버가 필요하다.
 - `serve.py`가 `Cache-Control: no-cache`를 붙인다. 이게 없으면 브라우저(특히 iOS Safari)가 예전 JS를 쓴다. 미리보기 설정은 `.claude/launch.json`의 `funmodel`(포트 5173).
 - 푸시·PR마다 GitHub Actions(`.github/workflows/test.yml`)가 `npm test`를 돈다.
-- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄운다. Chromium은 `smoke.spec.mjs` 전체를, Firefox·WebKit은 저장 회귀 사례와 `compat.spec.mjs`의 공유 링크 복사 및 서로의 백업 복원을 검사한다. 처음에는 `npm ci && npx playwright install chromium firefox webkit`. Chromium만 실행하려면 `npm run test:e2e -- --project=chromium`을 쓴다. Linux CI에서 Firefox·WebKit은 Xvfb로 구동한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
+- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄운다. Chromium은 `smoke.spec.mjs` 전체를, Firefox·WebKit은 부품의 화면 조작 및 저장 회귀 사례와 `compat.spec.mjs`의 공유 링크 복사 및 서로의 백업 복원을 검사한다. 처음에는 `npm ci && npx playwright install chromium firefox webkit`. Chromium만 실행하려면 `npm run test:e2e -- --project=chromium`을 쓴다. Linux CI에서 Firefox·WebKit은 Xvfb로 구동한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
 
 ## 구조
 
@@ -37,14 +37,18 @@ npm run test:e2e                                       # Chromium 전체 화면 
 - 가구 정의(def)는 두 종류: `KINDS`의 생성기(`kind` + `params`, `fields`가 폼·기본값·범위를 정함) 또는 `kind: 'custom'`(`parts` 직접 편집). `partsOf(def)`가 부품 목록을 준다.
 - `partsOf`는 `def.params` 객체를 키로 WeakMap 캐시한다. 치수를 바꿀 때는 params를 고치지 말고 새 객체로 갈아 끼운다(`d.params = { ...d.params, [k]: v }`).
 - 서랍 생성기와 `productionIssue(def)`는 `drawerLayout`의 몸통 치수 판정을 공유한다. 몸통이 들어가지 않는 치수도 저장·불러오기와 되돌리기가 가능하다. 제작 목록·CSV·판재 배치·부품 직접 편집 전환은 치수를 고친 뒤에 사용한다.
-- 부품의 선택 표시 두 가지: `hw`(사서 쓰는 것. 재단 목록에서 빠지고 구매 목록에 들어간다), `role`(`'doorL' | 'doorR' | 'drawer'`, L·R은 경첩 쪽). 생성기만 붙이고 `part()`는 허용 값만 남긴다. `buyList`가 이것으로 경첩·서랍 레일 수를 센다.
+- 부품의 선택 표시: `hw`(사서 쓰는 것. 재단 목록에서 빠지고 구매 목록에 들어간다), `role`(`'doorL' | 'doorR' | 'drawer'`, L·R은 경첩 쪽). 생성기만 붙이고 `part()`는 허용 값만 남긴다. `buyList`가 이것으로 경첩·서랍 레일 수를 센다.
+- 기성품 생성기(`KINDS[kind].ready`)는 치수에 비례하는 `hw` 부품으로 모양을 만들고, `buyList(parts, def)`에서 완제품 하나로 센다. 부품의 `profile`은 3D·미리보기용 곡면으로, 직접 편집 전환 때도 `part()`가 허용 값만 남긴다. 간섭·도면·DAE는 부품의 치수 상자를 쓴다.
 - 가구 목록(library)은 방과 따로 하나뿐이고 모든 방이 함께 쓴다. 메모리에서는 `store.library`와 지금 방의 `proj.library`가 같은 배열이다(`setProj`). 저장할 때는 방에서 library를 빼고 최상위에 한 번만 쓴다.
 - 다른 곳에서 온 목록(백업 파일, 가구만 내보낸 파일, v1 저장본)은 `adopt(library, p)`로 합친다. 내용이 같으면 있던 것을 쓰고, id만 겹치고 내용이 다르면 새 id를 주며 `p.items[].def`도 따라 바꾼다.
 - 규격 가구는 `useDef(library, entry)`로 공용 목록에 넣는다(내용이 같은 것이 있으면 그것, 없으면 새 id로 push). `findDef`는 찾기만 한다. 견주기는 `adopt`와 같은 `same`이라 sanitize가 만드는 모양(키 순서, 다 채운 params)으로 만들어 견준다. 목록에 이미 있는 규격 항목은 가구 탭에서 숨긴다.
 - `sanitize(raw)`가 유일한 검증 지점이다. 저장본·불러온 JSON뿐 아니라 매 변경 뒤에도 돈다. 새 필드를 추가하면 여기서 형태·범위를 맞춰야 저장·불러오기·되돌리기에서 살아남는다.
 - 방의 고정 요소 `proj.blocks = [{ id, x, z, w, d, h }]`(기둥·붙박이): 방 좌표의 축 정렬 상자, x,z = 최소 모서리, h = 바닥부터(기본 방 높이). `fixBlock`이 범위를 맞춘다. `wallBoxes(room, openings, blocks)`가 `kind: 'block'`(wall 없음)으로 덧붙여 벽과 같이 그리고 내보낸다.
 - 밑그림 `proj.bg = { src, ar, x, z, w, op }`(없으면 키가 없다): 줄인 그림의 data URL(png·jpeg·webp, `BGMAX` 이하), 세로/가로 비, 그림 왼쪽 위의 방 좌표, 그림 가로의 실제 mm, 불투명도. 소수를 유지한다(`real`). 축척·위치는 `bgScale`·`bgMove`. 공유 링크(`encodeShare`)에서는 뺀다.
-- 저장: localStorage `funmodel-v2`. 저장본 형식 `VER` = 4(3: blocks·bg, 4: room.parts와 개구부 at·절대 pos, 안쪽 벽 walls. 예전 앱이 새 필드를 지운 채 덮어쓰지 않게 올렸다. 없는 필드는 기본값이라 v 없음·2·3도 그대로 읽는다). 형식은 `dumpStore`(쓰기)·`readStore`(읽기, v1도 같은 경로)이고 이것이 곧 전체 백업 파일이다. 예전 `funmodel-v1`(방마다 목록)은 처음 열 때 읽어 합치고 원본은 그대로 둔다. 둘 다 없으면(`fresh`) 예시 방 위에 첫 화면 `<dialog id="start">`(방 치수로 시작 / 예시 둘러보기)를 띄우고, 닫힐 때까지 `flush`가 저장하지 않는다(`locked`와 따로).
+- 집 목록은 `store.houses = [{ id, name, floors: [{ id, name }], level }]`이다. `store.houseId`가 현재 집이고 각 집의 level이 마지막으로 본 층 id다. 층 id는 전체에서 고유하다. `initHouses`가 예전 배치를 첫 집 1층에 넣는다. 배치 전인 방과 가구 설계는 공용이고 다른 집·층에 이미 배치한 방은 `placeRoom`이 새 id로 복사한다.
+- 집에 배치한 방만 `proj.home = { x, z, level }`이 있다. 방 원점의 집 좌표(mm, 음수 허용)이며 방 복제·단독 파일·공유 링크에서는 뺀다. `housePlan(store, level)`은 지정한 층(기본은 현재 층)에 배치한 방을 층의 왼쪽 위 기준으로 옮기고 정확히 WT 간격으로 마주 보는 구간을 바닥과 안쪽 벽 하나로 잇는다. 연결문은 한쪽 방의 일반 문으로 저장하고 집에서만 공통 벽으로 옮긴다. 집 도면은 표시·통로·내보내기용이며 저장하거나 방 하나로 sanitize하지 않는다.
+- 없앤 공유 벽 `store.openWalls = [{ a, b, dir, at, s0, s1 }]`은 집 좌표의 벽 중심선과 구간으로 기록한다. a는 왼쪽·위쪽 방 id, b는 반대편 방 id다. `housePlan`은 열린 구간의 바닥과 join을 남기고 벽과 문·창문만 생략한다. `openWallsOf`는 현재 실제로 맞닿은 구간만 반환한다. `updateLevelWalls`는 다른 층의 설정을 유지한다. `editedWalls`가 분할·병합 시 이웃 방과의 연결을 옮긴다.
+- 저장: localStorage `funmodel-v2`. 저장본 형식 `VER` = 7(3: blocks·bg, 4: room.parts와 개구부 at·절대 pos, 안쪽 벽 walls, 5: 기성품 생성기·부품 profile과 집 배치 위치 home, 6: 없앤 공유 벽 openWalls, 7: 여러 집과 층. 예전 앱이 새 필드를 지운 채 덮어쓰지 않게 올렸다. 없는 필드는 기본값이라 v 없음·2·3·4·5·6도 그대로 읽는다). 형식은 `dumpStore`(쓰기)·`readStore`(읽기, v1도 같은 경로)이고 이것이 곧 전체 백업 파일이다. 예전 `funmodel-v1`(방마다 목록)은 처음 열 때 읽어 합치고 원본은 그대로 둔다. 둘 다 없으면(`fresh`) 예시 방 위에 첫 화면 `<dialog id="start">`(방 치수로 시작 / 예시 둘러보기)를 띄우고, 닫힐 때까지 `flush`가 저장하지 않는다(`locked`와 따로).
 - 버전: 저장본의 `v`가 `VER`보다 크면(더 새 앱이 씀) 예시로 시작하고 `flush`가 저장하지 않는다(`locked`). 불러온 파일이면 거절한다. 저장본을 못 읽으면 예시로 덮어쓰기 전에 원문을 `funmodel-v2-bad`에 옮긴다.
 - 탭 간 저장은 편집한 탭만 한다. 주 저장본의 `rev`는 탭별 저장 순번이다. 편집이 끝나면 즉시 버전과 데이터를 IndexedDB `funmodel-v2-edits`에 기록하기 시작한다(WebKit은 pagehide에서 시작한 기록을 취소할 수 있다). 400ms 동안 변경을 모은 뒤 같은 readwrite 트랜잭션에서 기준본과 대조해 주 저장본에 반영한다. 다시 열 때도 보류본을 확인한다. IndexedDB가 제한되면 localStorage의 탭·순번별 키에 보관한다. 충돌 사본은 내보내기에서 전체 백업으로 내려받아 새로 고침 뒤 합칠 수 있다. 방·가구 단독 JSON에도 `v`를 쓰고, 무버전 파일도 읽는다.
 - 편집을 기록하는 도중 페이지를 떠나면 같은 순번의 보류본을 localStorage에도 쓴다. 큰 방은 미리 IndexedDB에 기준 원문을 보관한다. localStorage에 전체 사본이 들어가지 않으면 이 원문에서 바뀐 값만 남겨 다음에 열 때 복원한다. 열려 있는 탭이나 미복원 보류본이 참조하는 원문은 보존한다.
@@ -60,13 +64,14 @@ npm run test:e2e                                       # Chromium 전체 화면 
 통로 보기는 `walk(proj)`(`{ none, area, doors, starts }`): 둘레 벽의 문 가운데에서 300mm 들어간 칸부터 사람 폭 600mm로 걸어서 닿지 않는 바닥. 50mm 격자에서 방 밖·격자 밖, 기둥·안쪽 벽(`fixed`, 문 자리는 뚫림), 머리 높이 1800mm 아래에 걸친 가구 부품의 바닥 그림자(러그 제외)를 막힌 칸으로 보고, 사람은 정사각형(중심에서 5칸)으로 부풀려 번진다(flood fill). 너비 600mm 이상, 높이 1800mm 이상인 문만 통로로 쓰며, 창과 작은 문은 막힌 벽으로 처리한다. 안쪽 벽의 문은 시작점이 아니라 지나가는 자리이고, 둘레 벽에 문이 없으면 칠하지 않는다. 화면은 #hud의 [통로 보기](`ui.walk`, 저장 안 함)를 켰을 때만 계산하고(방 객체가 바뀔 때만, 끄는 동안은 안 함) `conflicts`·경고 개수에는 넣지 않는다(열림 공간과 같은 이유).
 
 ### 화면 흐름 (app.js)
-- 모든 변경은 `commit(fn)`: 되돌리기용으로 `proj`를 JSON 스냅숏 → `fn`이 `proj`를 직접 고침 → `refresh()` = `sanitize` → 장면 `rebuild()` → `renderPanel()` → `save()`로 보류본 기록과 주 저장본 반영을 예약한다. 되돌리기 기록은 방 단위이고 방을 바꾸면 비워진다.
+- 모든 변경은 `commit(fn)`: 되돌리기용으로 `proj`를 JSON 스냅숏 → `fn`이 `proj`를 직접 고침 → `refresh()` = `sanitize` → 장면 `rebuild()` → `renderPanel()` → `save()`로 보류본 기록과 주 저장본 반영을 예약한다. 방을 바꾸거나 집 모드를 드나들면 되돌리기 기록은 비워진다.
+- 집 모드는 집·층 목록을 복제하고 방 목록·각 방 객체·openings 배열을 얕게 복사한다. 현재 집과 방, 선택한 방(ui.roomId), 없앤 벽도 기록한다. 집·층 선택을 바꾸면 기록은 비운다. 위치는 home 객체를 교체하고 연결문은 openings에 추가한다. 모양 편집·분할·병합은 `reshapeRoom`·`splitRoom`·`mergeRooms`에서 집 좌표를 유지한 새 방을 만들어 sanitize한다. `draft.projects`로 미리 보고 적용할 때만 한 번에 방 목록을 교체한다.
 - 오류 안내는 `index.html` 머리의 인라인 일반 스크립트다(app.js가 못 열려도 떠야 해서 모듈보다 먼저, 예전 문법으로). 확장·다른 출처 오류는 거른다. app.js는 `window.fmBar(msg, head, keep)`로 같은 막대를 쓴다.
 - 이벤트 연결은 속성으로 한다. `data-a="이름"` 클릭 → `ACT[이름](dataset)`. 입력 `data-f="범위.키"` 변경 → `apply` → `SET[범위](k, v, raw)`. `ui.` 범위는 화면 상태만 바꾸고 commit하지 않는다.
 - 패널은 매번 HTML 문자열을 `innerHTML`로 새로 그린다. 사용자 문자열은 반드시 `esc()`를 거친다.
 - 가구 검색(`ui.q`, 입력 `.q`)은 예외로 다시 그리지 않는다. `#pbody`의 `input` 이벤트에서 `[data-n]`(소문자 이름)의 `hidden`만 바꾸고(`filterQ`), 비게 된 `.grp`(분류 묶음)도 숨긴다. `renderPanel`도 그린 뒤 `filterQ`를 부른다. 분류는 `ui.cat`(기본 '전체', 칩은 `tabs(..., 'chips')`).
 - 헤더: 방 이름 버튼(`rooms`: 방 목록·새 방·복제·삭제)과 `내보내기`(`exports`: 내보내기·백업). 둘 다 `<dialog id="menu">` 하나에 내용만 바꿔 띄운다. 방 삭제는 확인 없이 지우고 `toast(msg, undo)`의 [되돌리기](8초)로 되살린다.
-- 모드 `ui.mode`: `room`(배치) / `lib`(가구 관리, 미리보기만) / `design`(설계). 보기 `ui.view`: `3d` / `plan`(정사영, 회전 잠금). 장면은 변경 때마다 통째로 다시 만들고, 그리기는 `invalidate()`로 필요할 때만 한다.
+- 모드 `ui.mode`: `room`(배치) / `house`(집 배치, 평면에서 방 단위로 끌기) / `lib`(가구 관리, 미리보기만) / `design`(설계). 보기 `ui.view`: `3d` / `plan`(정사영, 회전 잠금). 장면은 변경 때마다 통째로 다시 만들고, 그리기는 `invalidate()`로 필요할 때만 한다.
 - 공유 링크로 열면 보기 상태(`viewing`, 모듈 최상위 await로 풀고 시작)다. 받은 방이 `proj`지만 store에는 넣지 않는다: `setProj`는 store를 건드리지 않고 `flush`·`commit`·되돌리기·끌기·고르기·키보드가 막힌다. `body.viewing`이 패널과 헤더의 `.edit` 버튼을 숨기고 `#shared` 막대를 보인다. [내 방으로 복사]는 파일에서 방을 불러올 때와 같은 `addProject`를 쓴다.
 - 평면도는 `planSVG`(치수 포함) 하나를 PNG(이미지로 읽어 캔버스에)와 인쇄(`#print`에 넣고 `window.print()`)가 같이 쓴다.
 - 선택 `ui.sel = { type: 'item' | 'open' | 'block' | 'part' | 'wall', id }`. 안쪽 벽(`wall`, '벽·문·기둥' 탭의 [＋ 안쪽 벽]·목록, 입력은 `wall.*`), 기둥과 방 조각(`part`, '방' 탭 목록에서 고름. `selPiece`는 조각이 둘 이상일 때만, 입력은 `piece.*`)은 끌지 않고 패널의 치수 입력으로만 옮긴다. 조각을 지워 하나가 남으면 `ACT.del`이 그 치수를 `room.w`·`room.d`에 넣는다. 문·창문의 벽 선택 값은 `segs(room, walls)` 순번이고, 안쪽 벽의 면은 `안쪽 벽 1 · 오른쪽으로`처럼 열리는 쪽으로 부른다. 안쪽 벽은 3D에서 늘 보이고(wall 없음) 고르면 조각마다 테두리.
@@ -75,4 +80,4 @@ npm run test:e2e                                       # Chromium 전체 화면 
 
 ## 관례
 - 주석·UI 문구·테스트 이름은 한국어. 코드는 촘촘한 한 줄 스타일이다. 주변 코드에 맞춘다.
-- `vendor/`는 three.js 0.160.0 사본(모듈 + OrbitControls, TransformControls)이다. 다른 three 기능을 쓰려면 같은 버전의 파일을 여기에 더해야 한다.
+- `vendor/`는 three.js 0.187.0 사본(WebGL 모듈·코어 + OrbitControls, TransformControls)이다. 공식 npm 배포의 두 빌드 파일을 esbuild 0.28.2(`--minify --format=esm --legal-comments=inline --supported:template-literal=false`)로 압축했고, WebGL 모듈의 상대 코어 참조만 `./three.core.min.js`로 바꿨다. 다른 three 기능을 쓰려면 같은 버전의 파일을 여기에 더해야 한다.

@@ -253,7 +253,7 @@ scene.add(world, sun, new THREE.HemisphereLight(0xffffff, 0x8a8478, 2.2));
 
 const controls = new OrbitControls(camera, canvas);
 Object.assign(controls, { zoomToCursor: true, minDistance: 300, maxDistance: 60000, minZoom: .3, maxZoom: 20 });
-const gizmo = new TransformControls(camera, canvas); gizmo.setRotationSnap(5 * M.DEG); scene.add(gizmo);
+const gizmo = new TransformControls(camera, canvas); gizmo.setRotationSnap(5 * M.DEG); scene.add(gizmo.getHelper());
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), EDGE = new THREE.EdgesGeometry(BOX), mats = {};
 const mat = c => (mats[c] ||= new THREE.MeshLambertMaterial({ color: c, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
@@ -414,16 +414,6 @@ function hitTest(e) {
   let o = h.object; while (o.parent !== world) o = o.parent;
   return { data: o.userData, point: h.point };
 }
-function place(it, x, z) { // 벽·다른 가구·기둥 가장자리가 40mm 안이면 거기에 붙이고, 아니면 격자에 맞춘다
-  const s = M.shape(proj, it), g = proj.room.snap || 1;
-  const others = proj.items.filter(o => o !== it).map(o => M.shape(proj, o)), sg = M.segs(proj.room, proj.walls), face = s => s.at + (s.inner ? ('NW'.includes(s.wall) ? M.WT : -M.WT) / 2 : 0), wx = sg.filter(s => 'WE'.includes(s.wall)).map(face), wz = sg.filter(s => 'NS'.includes(s.wall)).map(face); // 모든 벽 면(안쪽 벽은 선 ± WT/2)
-  const fix = (c, lo, hi, edges) => { // lo·hi: 중심에서 양쪽 가장자리까지. 비스듬히 놓은 가구는 둘이 다를 수 있다
-    let best = 40, out = Math.round((c - lo) / g) * g + lo; // 붙을 데가 없으면 왼쪽·위쪽 끝을 격자에
-    for (const e of edges) for (const v of [e + lo, e - hi]) if (Math.abs(v - c) < best) { best = Math.abs(v - c); out = v; } // 자석이 격자보다 먼저: 격자에 걸려 오른쪽·아래쪽 벽을 놓치지 않게
-    return out;
-  };
-  return [fix(x, it.x - s.minx, s.maxx - it.x, [...wx, ...others.flatMap(o => [o.minx, o.maxx]), ...proj.blocks.flatMap(b => [b.x, b.x + b.w])]), fix(z, it.z - s.minz, s.maxz - it.z, [...wz, ...others.flatMap(o => [o.minz, o.maxz]), ...proj.blocks.flatMap(b => [b.z, b.z + b.d])])];
-}
 
 // 터치는 "고른 가구만 끌린다"(화면 돌리기와 헷갈리지 않게), 마우스는 바로 끈다. capture라 OrbitControls보다 먼저 판단한다
 let down = null, drag = null, gz = 0;
@@ -446,7 +436,7 @@ canvas.addEventListener('pointermove', e => {
   }
   cast(e);
   if (!ray.ray.intersectPlane(plane, pt)) return;
-  [drag.it.x, drag.it.z] = place(drag.it, pt.x + drag.dx, pt.z + drag.dz);
+  [drag.it.x, drag.it.z] = M.place(proj, drag.it, pt.x + drag.dx, pt.z + drag.dz);
   rebuild();
 });
 function up(e) {
@@ -633,16 +623,13 @@ function apply(f, raw) {
   if (s === 'cut') { store.cut = M.cutOpts({ ...store.cut, [k]: raw }); save(); return renderPanel(); } // 공구 설정: 되돌리기 대상이 아니다
   commit(() => SET[s](k, raw.trim() !== '' && isFinite(raw) ? +raw : raw, raw));
 }
-function freeSpot(it) { // 방 가운데에서 가까운 순으로 100mm 격자를 훑어 처음 나오는 빈자리
-  const s = M.shape(proj, it), { w, d } = proj.room, chk = M.checker(proj), c = [];
-  for (let x = it.x - s.minx; x <= w - (s.maxx - it.x); x += 100) for (let z = it.z - s.minz; z <= d - (s.maxz - it.z); z += 100) c.push([x, z]);
-  c.sort((a, b) => Math.hypot(a[0] - w / 2, a[1] - d / 2) - Math.hypot(b[0] - w / 2, b[1] - d / 2));
-  const spot = c.find(([x, z]) => !chk({ ...it, x, z }).why);
-  if (!spot) toast('빈자리가 없어 가운데에 놓았습니다');
-  return spot || [w / 2, d / 2];
-}
 function addItem(base) { // base가 함수면 commit 안에서 부른다(규격 가구를 목록에 넣는 것까지 되돌리기 한 번에)
-  commit(() => { const it = { ...(typeof base === 'function' ? base() : base), id: M.uid() }; [it.x, it.z] = freeSpot(it); proj.items.push(it); ui.sel = { type: 'item', id: it.id }; });
+  commit(() => {
+    const it = { ...(typeof base === 'function' ? base() : base), id: M.uid() }, spot = M.freeSpot(proj, it);
+    if (!spot) toast('빈자리를 자동으로 찾지 못해 가운데에 놓았습니다');
+    [it.x, it.z] = spot || [proj.room.w / 2, proj.room.d / 2];
+    proj.items.push(it); ui.sel = { type: 'item', id: it.id };
+  });
 }
 function openProject(p) {
   proj = p; hist.undo = []; hist.redo = [];

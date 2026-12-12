@@ -23,6 +23,44 @@ test('겹침, 벽 밖, 문 막음을 구분한다', () => {
   const rug = itemOf(p, '러그'); rug.x = 1500; rug.z = 1050; assert.equal(M.conflicts(p).items.has(rug.id), false); // 러그는 침대 밑에 깔려도 된다
 });
 
+test('빈자리 찾기: 오른쪽·아래쪽 벽에 딱 맞는 끝 좌표도 검사한다', () => {
+  for (const [w, d, bw, bd, rot, blocks, expected] of [
+    [3050, 2000, 1525, 2000, 0, [{ x: 0, z: 0, w: 1525, d: 2000 }], [2287.5, 1000]],
+    [2000, 3050, 1525, 2000, 270, [{ x: 0, z: 0, w: 2000, d: 1525 }], [1000, 2287.5]],
+    [3050, 3250, 1525, 1625, 0, [{ x: 0, z: 0, w: 1525, d: 3250 }, { x: 1525, z: 0, w: 1525, d: 1625 }], [2287.5, 2437.5]],
+  ]) {
+    const p = M.sanitize({ room: { w, d }, library: [{ id: 'bed', kind: 'custom', parts: [{ w: bw, d: bd, h: 450 }] }], blocks });
+    const it = { id: 'new', def: 'bed', x: 0, z: 0, rot };
+    const [x, z] = M.freeSpot(p, it);
+    assert.ok(Math.abs(x - expected[0]) < 1e-9 && Math.abs(z - expected[1]) < 1e-9, `잘못된 위치: ${x}, ${z}`);
+    assert.equal(M.checker(p)({ ...it, x, z }).why, null);
+    p.blocks.push({ x: 0, z: 0, w, d, h: p.room.h });
+    assert.equal(M.freeSpot(p, it), undefined);
+  }
+});
+
+test('빈자리 찾기: 격자에서 못 찾으면 방 가운데에 딱 맞는 자리도 확인한다', () => {
+  const p = M.sanitize({ room: { w: 2050, d: 2000 },
+    library: [{ id: 'bed', kind: 'custom', parts: [{ w: 1000, d: 2000, h: 450 }] }],
+    blocks: [{ x: 0, z: 0, w: 525, d: 2000 }, { x: 1525, z: 0, w: 525, d: 2000 }] });
+  const it = { id: 'new', def: 'bed', x: 0, z: 0, rot: 0 };
+  assert.equal(M.checker(p)({ ...it, x: 1025, z: 1000 }).why, null);
+  assert.deepEqual(M.freeSpot(p, it), [1025, 1000]);
+  p.blocks = [];
+  assert.deepEqual(M.freeSpot(p, it), [1000, 1000]); // 빈 격자 자리가 있으면 먼저 쓴다
+});
+
+test('끌기 위치: 자석 범위 안에서는 벽·기둥에 붙이고 밖에서는 격자에 맞춘다', () => {
+  const p = M.sanitize({ room: { w: 3050, d: 2000, snap: 50 },
+    library: [{ id: 'bed', kind: 'custom', parts: [{ w: 500, d: 400, h: 450 }] }],
+    items: [{ id: 'bed1', def: 'bed', x: 1750, z: 1400, rot: 0 }],
+    blocks: [{ x: 1000, z: 900, w: 310, d: 300 }] });
+  const [it] = p.items;
+  assert.deepEqual(M.place(p, it, 2775, 1780), [2800, 1800]);
+  assert.deepEqual(M.place(p, it, 1530, 698), [1560, 700]);
+  assert.deepEqual(M.place(p, it, 1717, 1455), [1700, 1450]);
+});
+
 test('생성기: 모든 종류가 유한한 치수의 부품을 만들고 요청한 가로·높이를 지킨다', () => {
   for (const kind of Object.keys(M.KINDS)) {
     const d = { kind, params: {} }, p = M.paramsOf(d), parts = M.partsOf(d), b = M.bounds(parts);

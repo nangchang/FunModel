@@ -8,13 +8,13 @@ This file provides guidance to coding agents when working with code in this repo
 npm start                                              # python3 serve.py → http://localhost:5173
 npm test                                               # node --test (tests/*.test.mjs)
 node --test --test-name-pattern="adopt" tests/model.test.mjs   # 이름으로 테스트 하나만
-npm run test:e2e                                       # Chromium 전체 화면 검증 + Firefox·WebKit 저장·공유·백업 호환성 검증
+npm run test:e2e                                       # Chromium 전체 화면 검증 + Firefox·WebKit 렌더링·저장·공유·백업 호환성 검증
 ```
 
 - 빌드·번들러·린터가 없고 런타임 의존성이 없다(개발용으로 Playwright 하나). 정적 ES 모듈을 `index.html`의 importmap(`three` → `vendor/three.module.min.js`)으로 바로 연다. `file://`로는 모듈이 안 열리므로 서버가 필요하다.
 - `serve.py`가 `Cache-Control: no-cache`를 붙인다. 이게 없으면 브라우저(특히 iOS Safari)가 예전 JS를 쓴다. 미리보기 설정은 `.claude/launch.json`의 `funmodel`(포트 5173).
 - 푸시·PR마다 GitHub Actions(`.github/workflows/test.yml`)가 `npm test`를 돈다.
-- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄운다. Chromium은 `smoke.spec.mjs` 전체를, Firefox·WebKit은 저장 회귀 사례와 `compat.spec.mjs`의 공유 링크 복사 및 서로의 백업 복원을 검사한다. 처음에는 `npm ci && npx playwright install chromium firefox webkit`. Chromium만 실행하려면 `npm run test:e2e -- --project=chromium`을 쓴다. Linux CI에서 Firefox·WebKit은 Xvfb로 구동한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
+- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄운다. Chromium은 `smoke.spec.mjs` 전체를, Firefox·WebKit은 부품의 화면 조작 및 저장 회귀 사례와 `compat.spec.mjs`의 공유 링크 복사 및 서로의 백업 복원을 검사한다. 처음에는 `npm ci && npx playwright install chromium firefox webkit`. Chromium만 실행하려면 `npm run test:e2e -- --project=chromium`을 쓴다. Linux CI에서 Firefox·WebKit은 Xvfb로 구동한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
 
 ## 구조
 
@@ -71,4 +71,4 @@ npm run test:e2e                                       # Chromium 전체 화면 
 
 ## 관례
 - 주석·UI 문구·테스트 이름은 한국어. 코드는 촘촘한 한 줄 스타일이다. 주변 코드에 맞춘다.
-- `vendor/`는 three.js 0.160.0 사본(모듈 + OrbitControls, TransformControls)이다. 다른 three 기능을 쓰려면 같은 버전의 파일을 여기에 더해야 한다.
+- `vendor/`는 three.js 0.187.0 사본(WebGL 모듈·코어 + OrbitControls, TransformControls)이다. 공식 npm 배포의 두 빌드 파일을 esbuild 0.28.2(`--minify --format=esm --legal-comments=inline --supported:template-literal=false`)로 압축했고, WebGL 모듈의 상대 코어 참조만 `./three.core.min.js`로 바꿨다. 다른 three 기능을 쓰려면 같은 버전의 파일을 여기에 더해야 한다.

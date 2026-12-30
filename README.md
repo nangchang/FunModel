@@ -21,6 +21,7 @@ npm run test:e2e  # Chromium 전체 화면 테스트와 Firefox·WebKit 렌더�
 | `index.html` | 화면 뼈대. 앱이 못 열리거나 죽으면 알림과 "백업 저장"을 띄우는 작은 오류 안내 스크립트가 들어 있다 |
 | `manifest.json`, `icon.png` | 홈 화면에 추가할 때 쓰는 이름·아이콘 |
 | `scripts/artifact.mjs` | claude.ai 아티팩트에 올릴 사본을 `dist/artifact/`에 만든다(`npm run build:artifact`) |
+| `scripts/single.mjs` | 그 사본을 HTML 파일 하나 `dist/FunModel.html`로 합친다(`npm run build:single`) |
 | `serve.py` | 개발용 서버. 브라우저가 예전 JS를 캐시에서 쓰지 않게 `Cache-Control: no-cache`를 붙인다 |
 | `vendor/` | three.js 0.187.0 (WebGL 모듈·코어 + OrbitControls, TransformControls) |
 
@@ -46,6 +47,10 @@ npm run test:e2e  # Chromium 전체 화면 테스트와 Firefox·WebKit 렌더�
 - 평면도 인쇄와 화면 이미지 공유는 없다. 평면도는 PNG로 저장한다.
 - 공유 링크는 위의 웹 주소로 만들어져 받은 사람은 웹 버전에서 연다.
 - 만든 방은 아티팩트를 연 브라우저에 따로 저장된다. 웹 버전의 방은 "전체 백업"으로 옮긴다.
+
+### HTML 파일 하나로 만들기
+
+`npm run build:single`은 위 사본의 코드·스타일·그림을 모두 넣은 `dist/FunModel.html`(약 1.1MB) 하나를 만든다. 아티팩트에는 이 파일만 올려도 되고 선언할 기능은 같다. 서버나 인터넷 없이 더블클릭해 열 수도 있다. 이때는 파일 저장과 인쇄가 웹 버전처럼 되고, 공유 링크는 웹 주소로 만들어진다.
 
 ## 여러 방으로 집 배치도 만들기
 

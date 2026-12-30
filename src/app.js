@@ -11,8 +11,9 @@ const icon = name => `<svg class="ico" aria-hidden="true"><use href="icons.svg#$
 const fmt = v => Math.round(v).toLocaleString('ko-KR');
 // 아티팩트(claude.ai의 격리된 화면)에서 열렸는지: scripts/artifact.mjs가 <html data-artifact="공개 주소">를 붙인다. 그 안에서는 브라우저 내려받기·인쇄·웹 공유·#room= 주소가 막힌다
 const site = document.documentElement.dataset.artifact;
+const boxed = site && location.protocol !== 'file:'; // 한 파일로 합친 것(scripts/single.mjs)을 내려받아 바로 열면 막힌 것이 없다. 공유 링크만 공개 주소로 만든다
 let saver = null; // 아티팩트의 파일 저장 기능. undefined = 준비 중, null = 못 씀(보통 웹에서는 쓰지 않는다)
-if (site) { saver = undefined; Promise.resolve(window.claude?.use?.('downloads')).then(d => { saver = d || null; }, () => { saver = null; }); }
+if (boxed) { saver = undefined; Promise.resolve(window.claude?.use?.('downloads')).then(d => { saver = d || null; }, () => { saver = null; }); }
 const size = b => `${fmt(b.W)} × ${fmt(b.D)} × ${fmt(b.H)}`;
 
 /* ---------- 상태 ---------- */
@@ -1072,7 +1073,7 @@ function endView() { viewing = null; document.body.classList.remove('viewing'); 
 function download(name, data, type) {
   const a = document.createElement('a');
   name = name.replace(/[\\/:*?"<>|\s]+/g, '_');
-  if (site) { // 아티팩트는 정해진 확장자만 저장한다. .dae는 없어서 .zip에 담는다
+  if (boxed) { // 아티팩트는 정해진 확장자만 저장한다. .dae는 없어서 .zip에 담는다
     if (!saver) return toast(saver === null ? '이 화면에서는 파일을 저장할 수 없습니다' : '저장 기능을 준비하는 중입니다. 다시 눌러 주세요');
     const dae = name.endsWith('.dae');
     saver.save({ filename: dae ? name.replace(/dae$/, 'zip') : name, data: dae ? M.zip(name, data) : data }).catch(e => { if (e?.code !== 'declined') toast(e?.code === 'rate_limited' ? '이미 열린 저장 확인을 먼저 닫아 주세요' : '파일을 저장하지 못했습니다'); }); // 취소는 조용히
@@ -1270,16 +1271,16 @@ const ACT = {
       return `<div class="row">${btn('충돌 사본 저장 · ' + esc(name), 'copyFile', `data-id="${esc(c.writer)}"`)}${btn('사본 삭제', 'delCopy', `data-id="${esc(c.writer)}"`)}</div>`;
     }).join('');
     if (!d && !isHouse()) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${site || location.origin + location.pathname}#room=${s}`; }); }
-    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn(`SketchUp용 3D (${site ? '.dae를 담은 .zip' : '.dae'})`, 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
-      : btn('평면도 (.png)', 'png') + (site ? '' : btn('평면도 인쇄·PDF', 'print')) + btn('화면 이미지 (.png)', 'shot') + (!site && navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
+    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn(`SketchUp용 3D (${boxed ? '.dae를 담은 .zip' : '.dae'})`, 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
+      : btn('평면도 (.png)', 'png') + (boxed ? '' : btn('평면도 인쇄·PDF', 'print')) + btn('화면 이미지 (.png)', 'shot') + (!boxed && navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
       ${issue ? productionWarning(issue) + '<p class="hint">가구 단계의 치수 탭에서 수정하면 재단 목록을 저장할 수 있습니다.</p>' : ''}
-      ${isHouse() ? '<p class="hint">평면도와 3D는 선택한 층을 저장합니다. 전체 백업에는 모든 집과 층이 포함됩니다.</p>' : d ? '' : `${site ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>`}
+      ${isHouse() ? '<p class="hint">평면도와 3D는 선택한 층을 저장합니다. 전체 백업에는 모든 집과 층이 포함됩니다.</p>' : d ? '' : `${boxed ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>`}
       <h3>공유</h3><div class="row">${btn('공유 링크 복사', 'share', '', 'pri')}</div><p class="hint">링크에 방 내용이 그대로 들어 있습니다(서버에 올라가지 않음). ${site ? '받은 사람은 FunModel 웹사이트에서 봅니다. ' : ''}고친 뒤에는 링크를 다시 만드세요.</p>`}
       <h3>백업</h3><div class="row">${isHouse() ? '' : btn('이 방만 저장 (.json)', 'json')}${btn('가구만 저장 (.json)', 'lib')}${btn('전체 백업 (.json)', 'backup')}${btn('파일에서 불러오기', 'import')}</div>
       ${recovery && '<h3>탭 편집 복구</h3><p class="hint">충돌 사본을 파일로 저장한 뒤 새로 고침하세요. 최신 방이 열리면 파일에서 불러오기로 두 편집을 합칠 수 있습니다.</p>' + recovery}
       <p class="hint">전체 백업을 불러오면 기존 데이터를 유지하면서 집과 층, 방, 가구를 추가합니다.</p>
       <a class="hint" href="https://github.com/nangchang/FunModel/issues" target="_blank" rel="noopener">의견·오류 알리기</a></div>`;
-    if (saver === null && site) { // 저장을 못 쓰는 사람(링크만 받은 외부인 등)에게는 저장 버튼을 보이지 않는다
+    if (saver === null && boxed) { // 저장을 못 쓰는 사람(링크만 받은 외부인 등)에게는 저장 버튼을 보이지 않는다
       for (const a of ['dae', 'csv', 'svg', 'png', 'shot', 'json', 'lib', 'backup', 'copyFile']) for (const el of menu.querySelectorAll(`[data-a=${a}]`)) el.remove();
       menu.querySelector('.head').insertAdjacentHTML('afterend', '<p class="hint">이 화면에서는 파일을 저장할 수 없습니다.</p>');
     }
@@ -1416,7 +1417,7 @@ addEventListener('keydown', e => {
 });
 
 addEventListener('afterprint', () => { $('#print').innerHTML = ''; });
-addEventListener('hashchange', () => { if (!site) location.reload(); }); // 열린 채로 주소창에 공유 링크를 붙여 넣었을 때
+addEventListener('hashchange', () => { if (!boxed) location.reload(); }); // 열린 채로 주소창에 공유 링크를 붙여 넣었을 때
 if (viewing) { document.body.classList.add('viewing'); $('#shared span').textContent = `공유받은 방 "${viewing.name}" · 읽기 전용`; } // 패널을 숨긴 뒤에 화면을 맞춘다(setView → fit)
 if (fresh && !viewing) start.show(); // 예시의 시점과 보기만 조작할 수 있다
 setView(); renderPanel();

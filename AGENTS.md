@@ -12,13 +12,14 @@ This file provides guidance to coding agents when working with code in this repo
 npm start                                              # python3 serve.py → http://localhost:5173
 npm test                                               # node --test (tests/*.test.mjs)
 node --test --test-name-pattern="adopt" tests/model.test.mjs   # 이름으로 테스트 하나만
+npm run build:artifact                                 # claude.ai 아티팩트용 사본 → dist/artifact (커밋하지 않음)
 npm run test:e2e                                       # Chromium 전체 화면 검증 + Firefox·WebKit 렌더링·저장·공유·백업 호환성 검증
 ```
 
 - 빌드·번들러·린터가 없고 런타임 의존성이 없다(개발용으로 Playwright 하나). 정적 ES 모듈을 `index.html`의 importmap(`three` → `vendor/three.module.min.js`)으로 바로 연다. `file://`로는 모듈이 안 열리므로 서버가 필요하다.
 - `serve.py`가 `Cache-Control: no-cache`를 붙인다. 이게 없으면 브라우저(특히 iOS Safari)가 예전 JS를 쓴다. 미리보기 설정은 `.claude/launch.json`의 `funmodel`(포트 5173).
 - 푸시·PR마다 GitHub Actions(`.github/workflows/test.yml`)가 `npm test`를 돈다.
-- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄운다. Chromium은 `smoke.spec.mjs` 전체를, Firefox·WebKit은 부품의 화면 조작 및 저장 회귀 사례와 `compat.spec.mjs`의 공유 링크 복사 및 서로의 백업 복원을 검사한다. 처음에는 `npm ci && npx playwright install chromium firefox webkit`. Chromium만 실행하려면 `npm run test:e2e -- --project=chromium`을 쓴다. Linux CI에서 Firefox·WebKit은 Xvfb로 구동한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
+- `npm test`는 `src/model.js`만 보고 의존성 없이 돈다. `npm run test:e2e`는 Playwright가 `python3 serve.py 5199`를 띄운다. Chromium은 `smoke.spec.mjs`와 `artifact.spec.mjs`(아티팩트 사본을 sandbox·CSP 프레임에서 연다) 전체를, Firefox·WebKit은 부품의 화면 조작 및 저장 회귀 사례와 `compat.spec.mjs`의 공유 링크 복사 및 서로의 백업 복원을 검사한다. 처음에는 `npm ci && npx playwright install chromium firefox webkit`. Chromium만 실행하려면 `npm run test:e2e -- --project=chromium`을 쓴다. Linux CI에서 Firefox·WebKit은 Xvfb로 구동한다. 콘솔에서 `window.app`(`M`, `ui`, `store`, `proj`, `camera`)으로 상태를 볼 수 있다.
 
 ## 구조
 
@@ -69,6 +70,8 @@ npm run test:e2e                                       # Chromium 전체 화면 
 - 모든 변경은 `commit(fn)`: 되돌리기용으로 `proj`를 JSON 스냅숏 → `fn`이 `proj`를 직접 고침 → `refresh()` = `sanitize` → 장면 `rebuild()` → `renderPanel()` → `save()`로 보류본 기록과 주 저장본 반영을 예약한다. 방을 바꾸거나 집 모드를 드나들면 되돌리기 기록은 비워진다.
 - 집 모드는 집·층 목록을 복제하고 방 목록·각 방 객체·openings 배열을 얕게 복사한다. 현재 집과 방, 선택한 방(ui.roomId), 없앤 벽도 기록한다. 집·층 선택을 바꾸면 기록은 비운다. 위치는 home 객체를 교체하고 연결문은 openings에 추가한다. 모양 편집·분할·병합은 `reshapeRoom`·`splitRoom`·`mergeRooms`에서 집 좌표를 유지한 새 방을 만들어 sanitize한다. `draft.projects`로 미리 보고 적용할 때만 한 번에 방 목록을 교체한다.
 - 오류 안내는 `index.html` 머리의 인라인 일반 스크립트다(app.js가 못 열려도 떠야 해서 모듈보다 먼저, 예전 문법으로). 확장·다른 출처 오류는 거른다. app.js는 `window.fmBar(msg, head, keep)`로 같은 막대를 쓴다.
+- 아티팩트: `scripts/artifact.mjs`가 원본을 `dist/artifact`로 복사하며 `<html data-artifact="공개 주소">`, 문서 안 아이콘(`#i-이름`), `data-theme` 테마 규칙만 바꾼다. 바꿀 자리를 못 찾으면 멈춘다. app.js는 이 속성(`site`)이 있으면 `download()`를 `claude.use('downloads')`(`saver`)로 넘기고(`.dae`는 허용 확장자가 아니라 `M.zip`에 담는다), 인쇄·웹 공유를 감추고, 공유 링크를 공개 주소로 만든다. 새 파일(`src/`, `vendor/`)을 더하면 스크립트의 복사 목록에도 넣는다.
+- `alert`·`prompt`·`confirm`은 아티팩트에서 막히므로 쓰지 않는다. 묻는 것은 `ask(title, hint, ok, value)`(Promise, `#menu` 대화상자), 알림은 `toast`다.
 - 이벤트 연결은 속성으로 한다. `data-a="이름"` 클릭 → `ACT[이름](dataset)`. 입력 `data-f="범위.키"` 변경 → `apply` → `SET[범위](k, v, raw)`. `ui.` 범위는 화면 상태만 바꾸고 commit하지 않는다.
 - 패널은 매번 HTML 문자열을 `innerHTML`로 새로 그린다. 사용자 문자열은 반드시 `esc()`를 거친다.
 - 가구 검색(`ui.q`, 입력 `.q`)은 예외로 다시 그리지 않는다. `#pbody`의 `input` 이벤트에서 `[data-n]`(소문자 이름)의 `hidden`만 바꾸고(`filterQ`), 비게 된 `.grp`(분류 묶음)도 숨긴다. `renderPanel`도 그린 뒤 `filterQ`를 부른다. 분류는 `ui.cat`(기본 '전체', 칩은 `tabs(..., 'chips')`).

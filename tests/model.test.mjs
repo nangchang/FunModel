@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as M from '../src/model.js';
 import { CATALOG, CATS } from '../src/catalog.js';
 
@@ -1164,4 +1168,13 @@ test('방 병합: 어긋난 두 방의 외곽과 중복 id를 처리하고, 떨�
   assert.deepEqual([joined.room.w, joined.room.d, joined.items[6].x, joined.items[6].z], [5000, 7300, a.items[0].x + 800, a.items[0].z + 3700]);
   b.home.z += 500;
   assert.match(M.mergeRooms(a, b), /공유 벽이 있는/);
+});
+
+test('zip: 표준 압축 풀기로 이름과 내용이 그대로 나온다', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'funmodel-')), file = join(dir, 'a.zip'), text = M.toDAE(M.exportNodes(example())) + '한글';
+  try {
+    writeFileSync(file, M.zip('침실_예시.dae', text));
+    const read = 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; sys.stdout.buffer.write((z.namelist()[0] + "\\n").encode() + z.read(z.namelist()[0]))';
+    assert.equal(execFileSync('python3', ['-c', read, file], { encoding: 'utf8', maxBuffer: 1e8 }), '침실_예시.dae\n' + text);
+  } finally { rmSync(dir, { recursive: true }); }
 });

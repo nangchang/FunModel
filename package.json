@@ -5,6 +5,7 @@
   "scripts": {
     "start": "python3 serve.py",
     "test": "node --test",
+    "build:artifact": "node scripts/artifact.mjs",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

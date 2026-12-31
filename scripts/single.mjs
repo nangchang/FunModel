@@ -1,4 +1,4 @@
-// 아티팩트용 사본(scripts/artifact.mjs)을 HTML 파일 하나로 합친다: npm run build:single → dist/FunModel.html
+// 아티팩트용 사본(scripts/artifact.mjs)을 HTML 파일 하나로 합친다: npm run build:single → dist/FunModel.html(썸네일만 따로다: dist/artifact/thumb.png)
 // 아티팩트의 CSP가 data:·blob: 모듈을 막아서, 모듈마다 인라인 <script type="module">로 넣고 import·export만 공용 객체($m)로 바꾼다. 나머지 코드는 그대로다
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +42,7 @@ let html = read('index.html');
 html = swap(html, '<link rel="stylesheet" href="style.css">', `<style>\n${read('style.css')}</style>`);
 html = swap(html, 'src="logo.svg"', `src="data:image/svg+xml;base64,${Buffer.from(read('logo.svg')).toString('base64')}"`);
 html = swap(html, html.match(/<script type="importmap">.*<\/script>\n/)?.[0] ?? 'importmap', `<!-- three.js\n${read('vendor/LICENSE.txt')}-->\n<script>var $m = {};</script>\n`);
-const app = '<script type="module" src="src/app.js"></script>', rest = swap(html, app, '').match(/\s(?:src|href)="(?!#|data:|https:)[^"]*"/);
+const app = '<script type="module" src="src/app.js"></script>', rest = swap(swap(html, app, ''), '<link rel="artifact-thumbnail" href="thumb.png">', '').match(/\s(?:src|href)="(?!#|data:|https:)[^"]*"/);
 if (rest) fail('파일 밖을 가리키는 주소가 남았습니다:' + rest[0]);
 const scripts = [];
 for (const [spec, file] of Object.entries(MODULES)) scripts.push(await inline(spec, file));

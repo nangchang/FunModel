@@ -22,6 +22,7 @@ npm run test:e2e  # Chromium 전체 화면 테스트와 Firefox·WebKit 렌더�
 | `manifest.json`, `icon.png` | 홈 화면에 추가할 때 쓰는 이름·아이콘 |
 | `scripts/artifact.mjs` | claude.ai 아티팩트에 올릴 사본을 `dist/artifact/`에 만든다(`npm run build:artifact`) |
 | `scripts/single.mjs` | 그 사본을 HTML 파일 하나 `dist/FunModel.html`로 합친다(`npm run build:single`) |
+| `thumb.png` | 아티팩트 목록·링크 미리보기용 그림(1200×630) |
 | `serve.py` | 개발용 서버. 브라우저가 예전 JS를 캐시에서 쓰지 않게 `Cache-Control: no-cache`를 붙인다 |
 | `vendor/` | three.js 0.187.0 (WebGL 모듈·코어 + OrbitControls, TransformControls) |
 
@@ -50,7 +51,7 @@ npm run test:e2e  # Chromium 전체 화면 테스트와 Firefox·WebKit 렌더�
 
 ### HTML 파일 하나로 만들기
 
-`npm run build:single`은 위 사본의 코드·스타일·그림을 모두 넣은 `dist/FunModel.html`(약 1.1MB) 하나를 만든다. 아티팩트에는 이 파일만 올려도 되고 선언할 기능은 같다. 서버나 인터넷 없이 더블클릭해 열 수도 있다. 이때는 파일 저장과 인쇄가 웹 버전처럼 되고, 공유 링크는 웹 주소로 만들어진다.
+`npm run build:single`은 위 사본의 코드·스타일·그림을 모두 넣은 `dist/FunModel.html`(약 1.1MB) 하나를 만든다. 아티팩트에는 이 파일을 `index.html`로 올리고, 목록과 링크 미리보기에 쓸 썸네일 `dist/artifact/thumb.png`를 `thumb.png`로 함께 올린다. 선언할 기능은 같다. 서버나 인터넷 없이 더블클릭해 열 수도 있다. 이때는 파일 저장과 인쇄가 웹 버전처럼 되고, 공유 링크는 웹 주소로 만들어진다.
 
 ## 여러 방으로 집 배치도 만들기
 

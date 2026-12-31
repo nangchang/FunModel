@@ -457,8 +457,8 @@ test('탭 간 저장: 자동 저장이 겹친 뒤 편집을 계속해도 탭 하
   await rename(conflict, '마지막 편집');
   await conflict.goto('about:blank');
   await main.bringToFront();
-  main.once('dialog', dialog => dialog.accept());
-  await main.getByRole('button', { name: '사본 삭제' }).click(); // 확인했던 사본보다 나중의 편집은 지우지 않는다
+  await main.getByRole('button', { name: '사본 삭제' }).click();
+  await main.locator('#menu').getByRole('button', { name: '삭제', exact: true }).click(); // 확인했던 사본보다 나중의 편집은 지우지 않는다
   await conflict.bringToFront();
   await conflict.goto('/');
   await conflict.waitForFunction(() => !!window.app);
@@ -611,13 +611,14 @@ test('밑그림: 그림을 넣으면 방 탭에 입력이 생기고, 두 점으�
   await page.locator('#pbody [data-a=tab][data-k=tab][data-v=room]').click();
   await expect(page.locator('[data-f="bg.w"]')).toBeVisible();
   const w = await page.evaluate(() => app.proj.bg.w);
-  page.once('dialog', d => d.accept('1000'));
   await page.locator('#pbody [data-a=pickBg][data-v=scale]').click();
   await expect(page.locator('#hud .chip.pick')).toBeVisible();
   const box = await page.locator('#c').boundingBox();
   await page.locator('#c').click({ position: { x: box.width * .4, y: box.height / 2 } });
   await expect(page.locator('#hud .chip.pick')).toContainText('둘째 점');
   await page.locator('#c').click({ position: { x: box.width * .6, y: box.height / 2 } });
+  await page.locator('#menu input[name=v]').fill('1,000');
+  await page.locator('#menu input[name=v]').press('Enter');
   await expect.poll(() => page.evaluate(() => app.proj.bg.w)).not.toBe(w);
   await page.locator('#pbody [data-a=bgDel]').click();
   expect(await page.evaluate(() => app.proj.bg)).toBeUndefined();

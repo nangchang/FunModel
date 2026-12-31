@@ -1153,3 +1153,17 @@ export function newProject(name, example, lib) { // lib: 이미 있는 가구 �
     items: [put('rug', 1500, 2300), put('bed', 1500, 1050), put('wardrobe', 3880, 700, -90), put('desk', 3300, 3250, 180), put('chair', 3300, 2700), put('drawers', 245, 2900, 90)],
   }) });
 }
+// 파일 하나를 압축 없이 담은 ZIP(.dae를 저장할 수 없는 아티팩트용). 이름은 UTF-8
+export function zip(name, text) {
+  const enc = new TextEncoder(), n = enc.encode(name), data = enc.encode(text);
+  let crc = ~0;
+  for (const b of data) { crc ^= b; for (let i = 0; i < 8; i++) crc = crc >>> 1 ^ (crc & 1 && 0xedb88320); }
+  // 공통 필드: 필요 버전 2.0, UTF-8 이름, 무압축, 시각 0, 날짜 1980-01-01, CRC, 크기 둘, 이름 길이, 추가 필드 0
+  const out = new Uint8Array(98 + n.length * 2 + data.length), v = new DataView(out.buffer), u16 = (at, x) => v.setUint16(at, x, true), u32 = (at, x) => v.setUint32(at, x, true);
+  const common = at => { u16(at, 20); u16(at + 2, 0x800); u16(at + 8, 33); u32(at + 10, ~crc); u32(at + 14, data.length); u32(at + 18, data.length); u16(at + 22, n.length); };
+  const dir = 30 + n.length + data.length, end = dir + 46 + n.length;
+  u32(0, 0x04034b50); common(4); out.set(n, 30); out.set(data, 30 + n.length);
+  u32(dir, 0x02014b50); u16(dir + 4, 20); common(dir + 6); out.set(n, dir + 46);
+  u32(end, 0x06054b50); u16(end + 8, 1); u16(end + 10, 1); u32(end + 12, end - dir); u32(end + 16, dir);
+  return out;
+}

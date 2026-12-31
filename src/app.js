@@ -9,6 +9,11 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
 const icon = name => `<svg class="ico" aria-hidden="true"><use href="icons.svg#${name}"/></svg>`;
 const fmt = v => Math.round(v).toLocaleString('ko-KR');
+// 아티팩트(claude.ai의 격리된 화면)에서 열렸는지: scripts/artifact.mjs가 <html data-artifact="공개 주소">를 붙인다. 그 안에서는 브라우저 내려받기·인쇄·웹 공유·#room= 주소가 막힌다
+const site = document.documentElement.dataset.artifact;
+const boxed = site && location.protocol !== 'file:'; // 한 파일로 합친 것(scripts/single.mjs)을 내려받아 바로 열면 막힌 것이 없다. 공유 링크만 공개 주소로 만든다
+let saver = null; // 아티팩트의 파일 저장 기능. undefined = 준비 중, null = 못 씀(보통 웹에서는 쓰지 않는다)
+if (boxed) { saver = undefined; Promise.resolve(window.claude?.use?.('downloads')).then(d => { saver = d || null; }, () => { saver = null; }); }
 const size = b => `${fmt(b.W)} × ${fmt(b.D)} × ${fmt(b.H)}`;
 
 /* ---------- 상태 ---------- */
@@ -579,6 +584,7 @@ function go(mode, id) { // id: 생략 = 지금 것 유지. 가구 단계에서 n
 const scheme = matchMedia('(prefers-color-scheme: dark)');
 function paint() { renderer.setClearColor(getComputedStyle(document.documentElement).getPropertyValue('--scene').trim(), 0); invalidate(); }
 scheme.addEventListener('change', paint); paint();
+new MutationObserver(paint).observe(document.documentElement, { attributeFilter: ['data-theme'] }); // 아티팩트는 보는 사람의 테마를 여기에 쓴다
 new ResizeObserver(() => start.open ? fit() : resize()).observe(stage);
 
 /* ---------- 누르기·끌기 ---------- */
@@ -651,8 +657,10 @@ function pickAt(e) { // 밑그림 점 찍기: 누른 곳과 바닥(y = 0)의 교
   if (k.kind === 'scale' && !k.pts.length) { k.pts.push(p); return rebuild(); }
   ui.pick = null;
   if (k.kind === 'origin') return commit(() => { proj.bg = M.bgMove(proj.bg, p); });
-  const dist = +String(prompt('두 점 사이의 실제 거리(mm)') ?? '').replace(/,/g, '');
-  if (dist > 0) commit(() => { proj.bg = M.bgScale(proj.bg, k.pts[0], p, dist); }); else rebuild();
+  ask('밑그림 축척', '두 점 사이의 실제 거리(mm)를 입력하세요.', '맞추기', '').then(v => {
+    const dist = +String(v ?? '').replace(/,/g, '');
+    if (dist > 0 && proj.bg) commit(() => { proj.bg = M.bgScale(proj.bg, k.pts[0], p, dist); }); else rebuild();
+  });
 }
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 // iOS: 캔버스를 길게 누르면 사파리가 자체 제스처로 받아 그다음 첫 탭을 삼킨다. 기본 처리를 꺼도 포인터 이벤트는 그대로 온다
@@ -1064,7 +1072,14 @@ function addProject(p) { delete p.home; M.adopt(store.library, p); p.id = M.uid(
 function endView() { viewing = null; document.body.classList.remove('viewing'); history.replaceState(null, '', location.pathname + location.search); } // 해시를 지운다(location.hash를 바꾸면 hashchange로 새로 고침된다)
 function download(name, data, type) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type })); a.download = name.replace(/[\\/:*?"<>|\s]+/g, '_'); a.click();
+  name = name.replace(/[\\/:*?"<>|\s]+/g, '_');
+  if (boxed) { // 아티팩트는 정해진 확장자만 저장한다. .dae는 없어서 .zip에 담는다
+    if (!saver) return toast(saver === null ? '이 화면에서는 파일을 저장할 수 없습니다' : '저장 기능을 준비하는 중입니다. 다시 눌러 주세요');
+    const dae = name.endsWith('.dae');
+    saver.save({ filename: dae ? name.replace(/dae$/, 'zip') : name, data: dae ? M.zip(name, data) : data }).catch(e => { if (e?.code !== 'declined') toast(e?.code === 'rate_limited' ? '이미 열린 저장 확인을 먼저 닫아 주세요' : '파일을 저장하지 못했습니다'); }); // 취소는 조용히
+    return;
+  }
+  a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function planPNG() { // 평면도 SVG(인쇄와 같은 그림)를 가로 1600px 그림으로. width·height가 없는 SVG는 Firefox가 캔버스에 그리지 않는다
@@ -1082,6 +1097,19 @@ let link; // 공유 링크: 내보내기 대화상자를 열 때 미리 만든�
 
 const menu = $('#menu'), designDef = () => (ui.mode !== 'room' && !isHouse() ? curDef() : undefined);
 const menuTitle = title => `<div class="head"><h2 id="menu-title">${esc(title)}</h2><button type="button" class="ib x" data-a="close" aria-label="닫기">${icon('close')}</button></div>`;
+// 브라우저의 prompt·confirm을 대신한다(아티팩트에서는 둘 다 막힌다). value가 있으면 읽기 전용으로 보여 주고, 빈 문자열이면 입력을 받아 그 값을, 없으면 true를 준다. 취소는 null
+function ask(title, hint, ok, value, cls = 'pri') {
+  menu.innerHTML = `<form method="dialog">${menuTitle(title)}<p class="hint">${esc(hint)}</p>${value === undefined ? '' : `<label class="fld"><input name="v" aria-label="${esc(title)}" inputmode="${value ? 'none' : 'decimal'}" value="${esc(value)}"${value ? ' readonly' : ''}></label>`}
+    <div class="row"><button class="btn ${cls}">${ok}</button>${value ? '' : '<button type="button" class="btn" data-a="close">취소</button>'}</div></form>`;
+  const form = menu.querySelector('form'), el = form.elements.v;
+  let out = null;
+  form.onsubmit = () => { out = el ? el.value : true; };
+  menu.showModal(); el?.select();
+  return new Promise(resolve => {
+    const done = () => { if (menu.open) return; menu.removeEventListener('close', done); resolve(out); }; // 메뉴에서 바로 넘어왔으면 앞 메뉴의 close가 늦게 온다
+    menu.addEventListener('close', done);
+  });
+}
 const toCustom = d => { d.parts = M.partsOf(d).map(p => M.part({ ...p, id: M.uid() })); d.kind = 'custom'; delete d.params; }; // 치수로 만든 가구 → 부품 직접 편집
 const intoDef = make => { // 지금 연 가구(나 부품)에 판재·내 부품을 넣는다. 치수로 만든 가구는 직접 편집으로 바꾸면서 넣는다(되돌리기 한 번에 둘 다 돌아간다)
   const def = curDef(), issue = M.productionIssue(def), made = def?.kind !== 'custom';
@@ -1108,9 +1136,9 @@ const ACT = {
   pick: d => { ui.sel = { type: d.t, id: d.id }; rebuild(); renderPanel(); }, // t: open | block | part(방 조각) | wall(안쪽 벽)
   // 집
   levelForm: d => levelForm(d.v),
-  deleteLevel: d => {
+  deleteLevel: async d => {
     const all = d.v === 'house', name = all ? M.currentHouse(store).name : M.levelName(store);
-    if (!confirm(`‘${name}’${all ? '의 모든 층' : ''}을 삭제할까요? 방은 목록에 남고 배치와 공유 벽 설정은 사라집니다.`)) return;
+    if (!await ask(all ? '집 삭제' : '층 삭제', `‘${name}’${all ? '의 모든 층' : ''}을 삭제할까요? 방은 목록에 남고 배치와 공유 벽 설정은 사라집니다.`, '삭제', undefined, 'danger')) return;
     commit(() => { M.removeLevel(store, all); setLevelRoom(); }); fit();
   },
   editRoom: d => startDraft(d.v),
@@ -1242,16 +1270,20 @@ const ACT = {
       const s = JSON.parse(c.raw), name = (s.projects.find(p => p.id === s.cur) || s.projects[0]).name;
       return `<div class="row">${btn('충돌 사본 저장 · ' + esc(name), 'copyFile', `data-id="${esc(c.writer)}"`)}${btn('사본 삭제', 'delCopy', `data-id="${esc(c.writer)}"`)}</div>`;
     }).join('');
-    if (!d && !isHouse()) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${location.origin}${location.pathname}#room=${s}`; }); }
-    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn('SketchUp용 3D (.dae)', 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
-      : btn('평면도 (.png)', 'png') + btn('평면도 인쇄·PDF', 'print') + btn('화면 이미지 (.png)', 'shot') + (navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
+    if (!d && !isHouse()) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${site || location.origin + location.pathname}#room=${s}`; }); }
+    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn(`SketchUp용 3D (${boxed ? '.dae를 담은 .zip' : '.dae'})`, 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
+      : btn('평면도 (.png)', 'png') + (boxed ? '' : btn('평면도 인쇄·PDF', 'print')) + btn('화면 이미지 (.png)', 'shot') + (!boxed && navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
       ${issue ? productionWarning(issue) + '<p class="hint">가구 단계의 치수 탭에서 수정하면 재단 목록을 저장할 수 있습니다.</p>' : ''}
-      ${isHouse() ? '<p class="hint">평면도와 3D는 선택한 층을 저장합니다. 전체 백업에는 모든 집과 층이 포함됩니다.</p>' : d ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>
-      <h3>공유</h3><div class="row">${btn('공유 링크 복사', 'share', '', 'pri')}</div><p class="hint">링크에 방 내용이 그대로 들어 있습니다(서버에 올라가지 않음). 고친 뒤에는 링크를 다시 만드세요.</p>`}
+      ${isHouse() ? '<p class="hint">평면도와 3D는 선택한 층을 저장합니다. 전체 백업에는 모든 집과 층이 포함됩니다.</p>' : d ? '' : `${boxed ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>`}
+      <h3>공유</h3><div class="row">${btn('공유 링크 복사', 'share', '', 'pri')}</div><p class="hint">링크에 방 내용이 그대로 들어 있습니다(서버에 올라가지 않음). ${site ? '받은 사람은 FunModel 웹사이트에서 봅니다. ' : ''}고친 뒤에는 링크를 다시 만드세요.</p>`}
       <h3>백업</h3><div class="row">${isHouse() ? '' : btn('이 방만 저장 (.json)', 'json')}${btn('가구만 저장 (.json)', 'lib')}${btn('전체 백업 (.json)', 'backup')}${btn('파일에서 불러오기', 'import')}</div>
       ${recovery && '<h3>탭 편집 복구</h3><p class="hint">충돌 사본을 파일로 저장한 뒤 새로 고침하세요. 최신 방이 열리면 파일에서 불러오기로 두 편집을 합칠 수 있습니다.</p>' + recovery}
       <p class="hint">전체 백업을 불러오면 기존 데이터를 유지하면서 집과 층, 방, 가구를 추가합니다.</p>
       <a class="hint" href="https://github.com/nangchang/FunModel/issues" target="_blank" rel="noopener">의견·오류 알리기</a></div>`;
+    if (saver === null && boxed) { // 저장을 못 쓰는 사람(링크만 받은 외부인 등)에게는 저장 버튼을 보이지 않는다
+      for (const a of ['dae', 'csv', 'svg', 'png', 'shot', 'json', 'lib', 'backup', 'copyFile']) for (const el of menu.querySelectorAll(`[data-a=${a}]`)) el.remove();
+      menu.querySelector('.head').insertAdjacentHTML('afterend', '<p class="hint">이 화면에서는 파일을 저장할 수 없습니다.</p>');
+    }
     menu.showModal();
   },
   proj: d => openProject(store.projects.find(p => p.id === d.id)),
@@ -1289,9 +1321,9 @@ const ACT = {
   share: () => {
     if (link === undefined) return toast('링크를 만드는 중입니다. 다시 눌러 주세요');
     if (!link) return toast('이 브라우저에서는 공유 링크를 만들 수 없습니다');
-    const long = link.length > 8000 ? '. 링크가 길어 일부 메신저에서 잘릴 수 있습니다' : '', url = link, ask = () => prompt('링크를 복사하세요', url);
-    if (!navigator.clipboard) return ask();
-    navigator.clipboard.writeText(url).then(() => toast('링크를 복사했습니다. 받은 사람은 설치·가입 없이 봅니다' + long), ask);
+    const long = link.length > 8000 ? '. 링크가 길어 일부 메신저에서 잘릴 수 있습니다' : '', url = link, manual = () => ask('공유 링크', '자동으로 복사하지 못했습니다. 아래 링크를 복사하세요.', '닫기', url);
+    if (!navigator.clipboard) return manual();
+    navigator.clipboard.writeText(url).then(() => toast('링크를 복사했습니다. 받은 사람은 설치·가입 없이 봅니다' + long), manual);
   },
   // 공유받은 방(읽기 전용) 막대
   copyShared: () => { const p = viewing; endView(); if (fresh) { store.projects = []; fresh = false; } addProject(p); toast(`"${p.name}" 방을 내 방으로 복사했습니다`); }, // 저장본이 없던 사람은 예시 방 대신 받은 방만
@@ -1302,7 +1334,7 @@ const ACT = {
   copyFile: d => { const c = exportCopies.find(c => c.writer === d.id); if (c) download('FunModel 충돌 사본.json', c.raw, 'application/json'); },
   delCopy: async d => {
     const c = exportCopies.find(c => c.writer === d.id);
-    if (!c || !confirm('파일로 저장한 충돌 사본을 이 브라우저에서 삭제할까요?')) return;
+    if (!c || !await ask('사본 삭제', '파일로 저장한 충돌 사본을 이 브라우저에서 삭제할까요?', '삭제', undefined, 'danger')) return;
     if (db) await editTransaction(table => {
       const r = table.get(c.writer); r.onsuccess = () => { if (r.result?.seq === c.seq) table.delete(c.writer); };
     });
@@ -1385,7 +1417,7 @@ addEventListener('keydown', e => {
 });
 
 addEventListener('afterprint', () => { $('#print').innerHTML = ''; });
-addEventListener('hashchange', () => location.reload()); // 열린 채로 주소창에 공유 링크를 붙여 넣었을 때
+addEventListener('hashchange', () => { if (!boxed) location.reload(); }); // 열린 채로 주소창에 공유 링크를 붙여 넣었을 때
 if (viewing) { document.body.classList.add('viewing'); $('#shared span').textContent = `공유받은 방 "${viewing.name}" · 읽기 전용`; } // 패널을 숨긴 뒤에 화면을 맞춘다(setView → fit)
 if (fresh && !viewing) start.show(); // 예시의 시점과 보기만 조작할 수 있다
 setView(); renderPanel();

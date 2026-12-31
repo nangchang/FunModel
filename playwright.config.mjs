@@ -12,7 +12,7 @@ export default defineConfig({
   workers: 1, // serve.py(http.server)는 접속 대기열이 5라 브라우저 여럿이 동시에 열면 ERR_CONNECTION_RESET으로 모듈을 못 받는다
   use: { baseURL: 'http://localhost:5199' },
   projects: [
-    { name: 'chromium', testMatch: 'smoke.spec.mjs', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', testMatch: ['smoke.spec.mjs', 'artifact.spec.mjs'], use: { ...devices['Desktop Chrome'] } },
     { name: 'firefox', ...compatible, use: { ...devices['Desktop Firefox'], launchOptions: { env: firefoxEnv,
       firefoxUserPrefs: { 'dom.events.testing.asyncClipboard': true } } } }, // 제품이 클립보드에 쓴 공유 주소를 테스트에서 읽는다
     { name: 'webkit', ...compatible, use: { ...devices['Desktop Safari'] } },

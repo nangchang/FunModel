@@ -34,12 +34,11 @@ test('새 방에 가구를 놓고 다시 열어 실제 공유 링크로 읽기 �
   await expect(page.locator('#pname')).toHaveText(home.name);
   expect(await layout(page)).toEqual(home);
   if (browserName === 'webkit') await context.grantPermissions(['clipboard-read']);
-  let fallback = '';
-  page.on('dialog', async d => { fallback = d.defaultValue(); await d.dismiss(); });
   await page.locator('[data-a=exports]').click();
   await page.locator('#menu [data-a=share]').click();
-  await expect.poll(async () => !!fallback || (await page.locator('#toast').textContent()).includes('링크를 복사했습니다')).toBe(true);
-  const link = fallback || await page.evaluate(() => navigator.clipboard.readText());
+  const manual = page.locator('#menu[open] input[name=v]'); // 클립보드를 막은 브라우저에서는 링크를 대화상자로 보여 준다
+  await expect.poll(async () => await manual.count() > 0 || (await page.locator('#toast').textContent()).includes('링크를 복사했습니다')).toBe(true);
+  const link = await manual.count() ? await manual.inputValue() : await page.evaluate(() => navigator.clipboard.readText());
   const shared = new URL(link), source = new URL(page.url());
   expect([shared.origin, shared.pathname]).toEqual([source.origin, source.pathname]);
   expect(shared.hash).toMatch(/^#room=[\w-]+$/);

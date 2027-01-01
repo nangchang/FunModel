@@ -12,7 +12,8 @@ const icons = s => swap(s, /href="icons\.svg#/g, 'href="#i-'); // 아이콘은 �
 let html = icons(read('index.html'));
 html = swap(html, '<html lang="ko">', `<html lang="ko" data-artifact="${SITE}">`);
 html = swap(html, '</title>', `</title>
-<meta name="claude:search" content="방 치수대로 가구를 놓아 보는 3D 방 꾸미기·가구 설계 도구. 방과 집의 평면을 만들고, 가구를 mm 단위로 설계해 배치하며, 겹침과 통로를 확인하고, 재단 목록과 평면도를 저장한다. 3D room planner, floor plan and furniture design tool.">`);
+<meta name="claude:search" content="방 치수대로 가구를 놓아 보는 3D 방 꾸미기·인테리어 배치·가구 설계 도구. 방의 가로·세로·높이를 넣고 침대, 소파, 책상, 조명, 화분을 끌어다 놓으면 겹침과 문 막힘, 지나다닐 통로를 알려 준다. 가구를 mm 단위로 직접 설계해 재단 목록과 판재 배치도를 뽑고, 여러 방을 이어 집 평면도를 만들며, PNG와 SketchUp용 3D로 저장한다. 밝은 화면에 나무 바닥의 3D 방이 비스듬히 보이고 평면 보기로 바꿀 수 있다. 3D room planner, floor plan creator, interior layout and furniture design tool with cut list.">
+<link rel="artifact-thumbnail" href="thumb.png">`);
 html = swap(html, /<link rel="(?:manifest|icon|apple-touch-icon)"[^>]*>\n/g, '');
 html = swap(html, '<body>', '<body>\n' + swap(swap(read('icons.svg'), '<svg ', '<svg hidden '), / id="/g, ' id="i-').trim());
 
@@ -27,6 +28,6 @@ mkdirSync(out + 'src', { recursive: true });
 writeFileSync(out + 'index.html', html);
 writeFileSync(out + 'style.css', css);
 writeFileSync(out + 'src/app.js', icons(read('src/app.js')));
-for (const f of ['src/model.js', 'src/catalog.js', 'logo.svg', 'vendor/three.module.min.js', 'vendor/three.core.min.js', 'vendor/controls/OrbitControls.js', 'vendor/controls/TransformControls.js']) cpSync(root + f, out + f);
+for (const f of ['src/model.js', 'src/catalog.js', 'logo.svg', 'thumb.png', 'vendor/three.module.min.js', 'vendor/three.core.min.js', 'vendor/controls/OrbitControls.js', 'vendor/controls/TransformControls.js']) cpSync(root + f, out + f);
 cpSync(root + 'vendor/LICENSE', out + 'vendor/LICENSE.txt');
 console.log('dist/artifact에 만들었습니다');

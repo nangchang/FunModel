@@ -290,7 +290,7 @@ const gizmo = new TransformControls(camera, canvas); gizmo.setRotationSnap(5 * M
 const pivot = new THREE.Group(), quat = new THREE.Quaternion(), eul = new THREE.Euler(); // pivot: 설계 화면에서 여러 부품을 함께 끌 때 잡는 점. 고른 부품의 메시를 이 아래에 둔다
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), EDGE = new THREE.EdgesGeometry(BOX), mats = {};
-// 소품의 곡면은 치수 상자 안에 그린다. 선택 테두리·간섭·도면·DAE는 기존의 부품 상자를 쓴다.
+// 소품의 곡면은 치수 상자 안에 그린다. 선택 테두리·간섭·도면·3D 파일은 기존의 부품 상자를 쓴다.
 const profiles = { round: new THREE.SphereGeometry(.5, 24, 16), cylinder: new THREE.CylinderGeometry(.5, .5, 1, 24),
   shade: new THREE.CylinderGeometry(.33, .5, 1, 24), pot: new THREE.CylinderGeometry(.5, .39, 1, 24) };
 profiles.soft = profiles.round.clone();
@@ -903,7 +903,7 @@ function designPanel() {
     <div class="row">${btn(picked.length ? `고른 판재 ${picked.length}개를 내 부품에 저장` : '이 가구를 내 부품에 저장', 'saveKit', issue || !parts.length ? 'disabled' : '')}</div>
     <p class="hint">${store.kits.length ? '내 부품을 누르면 이 가구에 한 덩어리로 놓입니다.' : '다시 쓸 것을 부품으로 만들어 두면 어느 가구에서든 꺼내 씁니다.'}${custom ? '' : ' 치수로 만든 가구에 넣으면 직접 편집으로 바뀝니다(되돌리기 가능).'}</p>`}`;
   const dims = () => `<div class="grid">${(pv => M.KINDS[d.kind].fields.map(f => (f.color ? colorFld(f.label, 'param.' + f.k, pv[f.k]) : fld(f.label, 'param.' + f.k, pv[f.k], f.unit, f.min))).join(''))(M.paramsOf(d))}</div>
-    <p class="hint">${M.KINDS[d.kind].ready ? '기성품의 크기와 색을 조절할 수 있습니다. 간섭 판정과 도면, DAE에는 곡면 대신 감싸는 상자를 씁니다.' : `판재 ${parts.length}개가 치수에서 자동으로 만들어집니다.`} 직접 편집으로 바꾸면 판재를 하나씩 고칠 수 있지만 치수 폼은 쓸 수 없습니다(되돌리기 가능).</p>
+    <p class="hint">${M.KINDS[d.kind].ready ? '기성품의 크기와 색을 조절할 수 있습니다. 간섭 판정과 도면, 3D 파일에는 곡면 대신 감싸는 상자를 씁니다.' : `판재 ${parts.length}개가 치수에서 자동으로 만들어집니다.`} 직접 편집으로 바꾸면 판재를 하나씩 고칠 수 있지만 치수 폼은 쓸 수 없습니다(되돌리기 가능).</p>
     <div class="row">${btn('직접 편집으로 전환', 'toCustom', issue ? 'disabled' : '')}</div>`;
   const cut = () => { const { rows, area } = M.cutList(parts), buy = M.buyList(parts, d), groups = M.nest(rows, store.cut); return `<table class="cut"><tr><th>판재</th><th>길이</th><th>폭</th><th>두께</th><th>수량</th></tr>
     ${rows.map(r => `<tr><td><i class="dot" style="background:${r.color}"></i>${esc(r.name)}</td><td>${r.L}</td><td>${r.W}</td><td>${r.T}</td><td>${r.n}</td></tr>`).join('')}</table>
@@ -911,7 +911,7 @@ function designPanel() {
     <p class="hint">두께 40mm 이하 판재 면적 ${area.toFixed(2)} m². 원판 가장자리 다듬는 여유는 넣지 않았고, 손잡이·매트리스·방석은 구매 목록으로 뺐습니다. 경첩 수는 문 높이 기준 어림입니다.</p><div class="row">${btn('CSV로 저장', 'csv')}</div>
     <div class="grid">${fld('원판 길이', 'cut.L', store.cut.L, 'mm', 300)}${fld('원판 폭', 'cut.W', store.cut.W, 'mm', 300)}${fld('톱날 두께', 'cut.kerf', store.cut.kerf)}</div>
     ${groups.map(g => `<p class="hint">${g.T}mm ${esc(M.colorName(g.color))} — 원판 ${g.sheets.length}장${g.over.length ? ` · 원판보다 큰 조각 ${g.over.length}개는 뺌` : ''}</p>`).join('')}
-    ${groups.some(g => g.sheets.length) ? `<div class="nest">${M.nestSVG(groups, store.cut)}</div><div class="row">${btn('배치도 저장 (.svg)', 'nestSvg')}</div>` : ''}`; };
+    ${groups.some(g => g.sheets.length) ? `<div class="nest">${M.nestSVG(groups, store.cut)}</div><div class="row">${btn('배치도 저장 (.svg)', 'nestSvg')}${btn(`CNC용 배치도 (${extLabel('.dxf')})`, 'nestDxf')}</div>` : ''}`; };
   return `<div class="grid">${kit ? sel('부품', 'ui.kitId', d.id, store.kits.map(x => [x.id, x.name])) : sel('가구', 'ui.defId', d.id, proj.library.map(x => [x.id, x.name]))}${text('이름', 'def.name', d.name)}</div>
     <div class="row pairs">${kit ? btn('가구에 넣기', 'toDef', '', 'pri') + btn('＋ 새 부품', 'newKit') : btn('방에 놓기', 'place', '', 'pri') + btn('＋ 새 가구', 'newDefUI')}${btn('복제', 'dupDef')}${btn(used ? `삭제 (모든 방에 놓인 ${used}개도)` : '삭제', 'delDef', '', 'danger')}</div>
     ${tabs('dtab', kit ? [['edit', '판재'], ['cut', '재단 목록']] : custom ? [['edit', '부품'], ['cut', '재단 목록']] : [['kits', '부품'], ['edit', '치수'], ['cut', '재단 목록']])}${productionWarning(issue)}${ui.dtab === 'cut' ? (issue ? '<p class="hint">치수 탭에서 수정하면 재단·구매 목록과 판재 배치를 확인할 수 있습니다.</p>' : cut()) : custom || ui.dtab === 'kits' ? partsTab() : dims()}`;
@@ -1070,13 +1070,14 @@ function openProject(p) {
 }
 function addProject(p) { delete p.home; M.adopt(store.library, p); p.id = M.uid(); store.projects.push(p); openProject(p); } // 받은 방 하나(파일·공유 링크)를 내 방으로
 function endView() { viewing = null; document.body.classList.remove('viewing'); history.replaceState(null, '', location.pathname + location.search); } // 해시를 지운다(location.hash를 바꾸면 hashchange로 새로 고침된다)
+const extLabel = e => (boxed ? `${e}를 담은 .zip` : e); // 내보내기 버튼에 적는 확장자
 function download(name, data, type) {
   const a = document.createElement('a');
   name = name.replace(/[\\/:*?"<>|\s]+/g, '_');
-  if (boxed) { // 아티팩트는 정해진 확장자만 저장한다. .dae는 없어서 .zip에 담는다
+  if (boxed) { // 아티팩트는 정해진 확장자만 저장한다. .dae·.glb·.dxf는 없어서 .zip에 담는다
     if (!saver) return toast(saver === null ? '이 화면에서는 파일을 저장할 수 없습니다' : '저장 기능을 준비하는 중입니다. 다시 눌러 주세요');
-    const dae = name.endsWith('.dae');
-    saver.save({ filename: dae ? name.replace(/dae$/, 'zip') : name, data: dae ? M.zip(name, data) : data }).catch(e => { if (e?.code !== 'declined') toast(e?.code === 'rate_limited' ? '이미 열린 저장 확인을 먼저 닫아 주세요' : '파일을 저장하지 못했습니다'); }); // 취소는 조용히
+    const wrap = /\.(dae|glb|dxf)$/.test(name);
+    saver.save({ filename: wrap ? name.replace(/\w+$/, 'zip') : name, data: wrap ? M.zip(name, data) : data }).catch(e => { if (e?.code !== 'declined') toast(e?.code === 'rate_limited' ? '이미 열린 저장 확인을 먼저 닫아 주세요' : '파일을 저장하지 못했습니다'); }); // 취소는 조용히
     return;
   }
   a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type })); a.download = name; a.click();
@@ -1271,8 +1272,9 @@ const ACT = {
       return `<div class="row">${btn('충돌 사본 저장 · ' + esc(name), 'copyFile', `data-id="${esc(c.writer)}"`)}${btn('사본 삭제', 'delCopy', `data-id="${esc(c.writer)}"`)}</div>`;
     }).join('');
     if (!d && !isHouse()) { link = undefined; M.encodeShare(proj).then(s => { link = s && `${site || location.origin + location.pathname}#room=${s}`; }); }
-    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn(`SketchUp용 3D (${boxed ? '.dae를 담은 .zip' : '.dae'})`, 'dae')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg')
-      : btn('평면도 (.png)', 'png') + (boxed ? '' : btn('평면도 인쇄·PDF', 'print')) + btn('화면 이미지 (.png)', 'shot') + (!boxed && navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
+    menu.innerHTML = `<div>${menuTitle('내보내기 · ' + (isHouse() ? M.levelName(store) : d ? d.name : '방 전체'))}<div class="row"${isHouse() && !house ? ' hidden' : ''}>${btn(`SketchUp용 3D (${extLabel('.dae')})`, 'dae')}${btn(`3D 모델 (${extLabel('.glb')})`, 'glb')}${d ? btn('재단 목록 (.csv)', 'csv', issue ? 'disabled' : '') + btn('도면 (.svg)', 'svg') + btn(`CAD 도면 (${extLabel('.dxf')})`, 'dxf')
+      : btn('평면도 (.png)', 'png') + btn(`CAD 평면도 (${extLabel('.dxf')})`, 'dxf') + (boxed ? '' : btn('평면도 인쇄·PDF', 'print')) + btn('화면 이미지 (.png)', 'shot') + (!boxed && navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) ? btn('화면 이미지 공유', 'shotShare') : '')}</div>
+      <p class="hint">GLB는 Blender와 웹 3D 뷰어에서, DXF는 CAD에서 엽니다. DXF를 열 때 단위를 물으면 mm를 고르세요.</p>
       ${issue ? productionWarning(issue) + '<p class="hint">가구 단계의 치수 탭에서 수정하면 재단 목록을 저장할 수 있습니다.</p>' : ''}
       ${isHouse() ? '<p class="hint">평면도와 3D는 선택한 층을 저장합니다. 전체 백업에는 모든 집과 층이 포함됩니다.</p>' : d ? '' : `${boxed ? '' : `<p class="hint">PDF는 인쇄 대화상자에서 'PDF로 저장'을 고르세요.</p>`}
       <h3>공유</h3><div class="row">${btn('공유 링크 복사', 'share', '', 'pri')}</div><p class="hint">링크에 방 내용이 그대로 들어 있습니다(서버에 올라가지 않음). ${site ? '받은 사람은 FunModel 웹사이트에서 봅니다. ' : ''}고친 뒤에는 링크를 다시 만드세요.</p>`}
@@ -1281,7 +1283,7 @@ const ACT = {
       <p class="hint">전체 백업을 불러오면 기존 데이터를 유지하면서 집과 층, 방, 가구를 추가합니다.</p>
       <a class="hint" href="https://github.com/nangchang/FunModel/issues" target="_blank" rel="noopener">의견·오류 알리기</a></div>`;
     if (saver === null && boxed) { // 저장을 못 쓰는 사람(링크만 받은 외부인 등)에게는 저장 버튼을 보이지 않는다
-      for (const a of ['dae', 'csv', 'svg', 'png', 'shot', 'json', 'lib', 'backup', 'copyFile']) for (const el of menu.querySelectorAll(`[data-a=${a}]`)) el.remove();
+      for (const a of ['dae', 'glb', 'csv', 'svg', 'dxf', 'png', 'shot', 'json', 'lib', 'backup', 'copyFile']) for (const el of menu.querySelectorAll(`[data-a=${a}]`)) el.remove();
       menu.querySelector('.head').insertAdjacentHTML('afterend', '<p class="hint">이 화면에서는 파일을 저장할 수 없습니다.</p>');
     }
     menu.showModal();
@@ -1311,8 +1313,11 @@ const ACT = {
     toast('벽·문·기둥 탭에서 문과 창을 넣어 보세요');
   },
   dae: () => { const d = designDef(); download((d || house || proj).name + '.dae', M.toDAE(M.exportNodes(house || proj, d)), 'model/vnd.collada+xml'); },
+  glb: () => { const d = designDef(); download((d || house || proj).name + '.glb', M.toGLB(M.exportNodes(house || proj, d)), 'model/gltf-binary'); },
+  dxf: () => { const d = designDef(), plan = house || proj; download(d ? d.name + ' 도면.dxf' : plan.name + ' 평면도.dxf', d ? M.drawingDXF(d) : M.planDXF(plan), 'image/vnd.dxf'); },
   csv: productionAction(d => { const parts = M.partsOf(d); download(d.name + ' 재단목록.csv', '﻿' + M.cutCSV(M.cutList(parts).rows, M.buyList(parts, d)), 'text/csv'); }), // BOM: 엑셀 한글
   nestSvg: productionAction(d => download(d.name + ' 판재배치.svg', M.nestSVG(M.nest(M.cutList(M.partsOf(d)).rows, store.cut), store.cut), 'image/svg+xml')),
+  nestDxf: productionAction(d => download(d.name + ' 판재배치.dxf', M.nestDXF(M.nest(M.cutList(M.partsOf(d)).rows, store.cut), store.cut), 'image/vnd.dxf')),
   svg: () => { const d = curDef(); download(d.name + ' 도면.svg', M.drawingSVG(d), 'image/svg+xml'); },
   png: planPNG,
   print: () => { $('#print').innerHTML = M.planSVG(house || proj); window.print(); }, // 인쇄 화면에는 #print만 보인다(style.css). 끝나면 afterprint에서 비운다

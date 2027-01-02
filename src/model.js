@@ -1,4 +1,4 @@
-// 순수 모델: 가구 생성기, 간섭 판정, 재단 목록, DAE. DOM·three.js에 기대지 않는다(node로 테스트).
+// 순수 모델: 가구 생성기, 간섭 판정, 재단 목록, DAE·GLB·DXF. DOM·three.js에 기대지 않는다(node로 테스트).
 // 단위 mm. 방: x→오른쪽, z→평면도 아래, y↑. 가구 로컬: 부품 x,y,z = 최소 모서리, z는 뒤(0)→앞(+).
 // 배치: item.x,z = 발자국 중심, rot(도)는 y축 회전(0° = 앞면이 +z, 90° = 앞면이 +x).
 
@@ -919,6 +919,37 @@ export function toDAE(nodes) {
 </COLLADA>`;
 }
 
+/* ---------- GLB (glTF 2.0 바이너리, Y_UP, m) ---------- */
+// 상자는 모두 한 변 1인 정육면체 하나(24꼭짓점)를 나눠 쓰고 노드의 크기·회전으로 치수를 준다. 메시는 색마다 하나. 좌표축은 모델과 같다(x→, y↑, z 앞)
+export function toGLB(nodes) {
+  const m = v => +(v / 1000).toFixed(6) || 0, colors = [...new Set(nodes.flatMap(n => n.boxes.map(b => b.color)))], pos = [], nrm = [], idx = [], list = [];
+  for (let a = 0; a < 3; a++) for (const s of [-1, 1]) { // 면마다 바깥에서 볼 때 반시계
+    const k = pos.length / 3, put = (u, v) => { const p = [0, 0, 0], n = [0, 0, 0]; p[a] = s / 2; n[a] = s; p[(a + 1) % 3] = u / 2; p[(a + 2) % 3] = v * s / 2; pos.push(...p); nrm.push(...n); };
+    put(-1, -1); put(1, -1); put(1, 1); put(-1, 1); idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  }
+  const quat = (rx, ry, rz) => { // 오일러 XYZ → 사원수(rotOf와 같은 회전)
+    const [a, b, c, d, e, f] = [rx, ry, rz].flatMap(v => [Math.cos((v || 0) * DEG / 2), Math.sin((v || 0) * DEG / 2)]);
+    return [b * c * e + a * d * f, a * d * e - b * c * f, a * c * f + b * d * e, a * c * e - b * d * f];
+  };
+  const lin = v => { const t = parseInt(v, 16) / 255; return +(t <= .04045 ? t / 12.92 : ((t + .055) / 1.055) ** 2.4).toFixed(5); }; // glTF의 색은 선형 값
+  const roots = nodes.map(n => {
+    const kids = n.boxes.map(b => list.push({ name: b.name, mesh: colors.indexOf(b.color), translation: [b.x + b.w / 2, b.y + b.h / 2, b.z + b.d / 2].map(m), scale: [b.w, b.h, b.d].map(m), ...((b.rx || b.ry || b.rz) && { rotation: quat(b.rx, b.ry, b.rz) }) }) - 1);
+    return list.push({ name: n.name, translation: [n.x, n.y || 0, n.z].map(m), rotation: quat(0, n.rot, 0), ...(kids.length && { children: kids }) }) - 1;
+  });
+  const json = { asset: { version: '2.0', generator: 'FunModel' }, scene: 0, scenes: [{ nodes: roots }], nodes: list,
+    ...(colors.length && { // 부품이 없는 가구면 메시도 없다(glTF는 빈 배열을 허용하지 않는다)
+      meshes: colors.map((v, i) => ({ name: colorName(v), primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: i }] })),
+      materials: colors.map(v => ({ name: colorName(v), pbrMetallicRoughness: { baseColorFactor: [...[1, 3, 5].map(i => lin(v.slice(i, i + 2))), 1], metallicFactor: 0, roughnessFactor: .8 } })),
+      accessors: [{ bufferView: 0, componentType: 5126, count: 24, type: 'VEC3', min: [-.5, -.5, -.5], max: [.5, .5, .5] }, { bufferView: 1, componentType: 5126, count: 24, type: 'VEC3' }, { bufferView: 2, componentType: 5123, count: 36, type: 'SCALAR' }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 288, target: 34962 }, { buffer: 0, byteOffset: 288, byteLength: 288, target: 34962 }, { buffer: 0, byteOffset: 576, byteLength: 72, target: 34963 }],
+      buffers: [{ byteLength: 648 }] }) };
+  const text = new TextEncoder().encode(JSON.stringify(json)), len = Math.ceil(text.length / 4) * 4, bin = colors.length ? 656 : 0; // 청크는 4바이트 단위, JSON의 남는 자리는 공백
+  const out = new Uint8Array(20 + len + bin).fill(32), v = new DataView(out.buffer), u32 = (at, x) => v.setUint32(at, x, true), at = 28 + len;
+  u32(0, 0x46546c67); u32(4, 2); u32(8, out.length); u32(12, len); u32(16, 0x4e4f534a); out.set(text, 20);
+  if (bin) { u32(20 + len, 648); u32(24 + len, 0x004e4942); [...pos, ...nrm].forEach((x, i) => v.setFloat32(at + i * 4, x, true)); idx.forEach((x, i) => v.setUint16(at + 576 + i * 2, x, true)); }
+  return out;
+}
+
 /* ---------- SVG: 판재 배치도, 치수 도면. viewBox 단위 = mm. 패널에 innerHTML로도 넣으므로 사용자 문자열은 xml()을 거친다 ---------- */
 const r1 = v => +v.toFixed(1);
 const svg = (w, h, fs, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r1(w)} ${r1(h)}" font-family="system-ui, sans-serif" font-size="${r1(fs)}" fill="#111"><rect width="${r1(w)}" height="${r1(h)}" fill="#fff"/>${body}</svg>`;
@@ -937,7 +968,7 @@ export function nestSVG(groups, o) { // 원판을 세로로 쌓고 원판마다 
 }
 // 3각법: 평면도 위, 정면도 아래, 우측면도 오른쪽. 부품을 제 색으로 뒤에서부터 덮어 그려 가려진 선을 처리한다
 // shortcut: 덮어 그리기라 서로 엇갈린 부품은 순서가 틀릴 수 있다, 부품별 치수는 재단 목록으로 대신한다
-export function drawingSVG(def) {
+function drawing(def) { // SVG·DXF가 같이 쓰는 배치: 그림마다 뒤에서부터 늘어놓은 다각형, 전체 치수(끝 눈금·치수선·끝 눈금). y는 아래로
   const parts = partsOf(def), b = bounds(parts), S = parts.map(p => ({ ...solid({ x: 0, z: 0, rot: 0 }, p, b), color: p.color })); // 가구 중심 좌표의 기운 상자
   const { W, D } = b, yb = Math.min(0, b.y0), H = b.y1 - yb, u = Math.max(W + D, D + H) / 60, m = 8 * u, top = 2 * m, fy = top + D + m, sx = m + W + m;
   const views = [ // [내리는 축 둘, 보는 방향 축(가까운 것이 나중), 화면 좌표]
@@ -945,33 +976,33 @@ export function drawingSVG(def) {
     [[0, 1], 2, ([x, y]) => [m + x + W / 2, fy + b.y1 - y]],     // 정면도
     [[2, 1], 0, ([z, y]) => [sx + D / 2 - z, fy + b.y1 - y]],    // 우측면도: 앞(+z)이 정면도 쪽(왼쪽)
   ];
-  const polys = views.map(([ax, k, to]) => [...S].sort((p, q) => p.c[k] + p.e[k] - q.c[k] - q.e[k])
-    .map(p => `<polygon points="${flat(p, ax).map(v => to(v).map(r1).join()).join(' ')}" fill="${xml(p.color)}"/>`).join('')).join('');
-  const dims = [[m, fy + H + 3 * u, m + W, fy + H + 3 * u, W], [m - 3 * u, fy, m - 3 * u, fy + b.y1, b.H], [m - 3 * u, top, m - 3 * u, top + D, D]]; // 전체 가로·높이(바닥에서)·깊이
-  const lines = dims.map(([x1, y1, x2, y2]) => { const [tx, ty] = x1 === x2 ? [u, 0] : [0, u]; return `M${r1(x1 - tx)} ${r1(y1 - ty)}L${r1(x1 + tx)} ${r1(y1 + ty)}M${r1(x1)} ${r1(y1)}L${r1(x2)} ${r1(y2)}M${r1(x2 - tx)} ${r1(y2 - ty)}L${r1(x2 + tx)} ${r1(y2 + ty)}`; }).join('');
-  const texts = dims.map(([x1, y1, x2, y2, v]) => { const x = r1((x1 + x2) / 2), y = r1((y1 + y2) / 2); return x1 === x2 ? `<text x="${x}" y="${y}" dy="${r1(-u)}" text-anchor="middle" transform="rotate(-90 ${x} ${y})">${Math.round(v)}</text>` : `<text x="${x}" y="${y}" dy="${r1(2.8 * u)}" text-anchor="middle">${Math.round(v)}</text>`; }).join('');
-  return svg(sx + D + m, fy + H + m, 2.2 * u, `<text x="${r1(m)}" y="${r1(m)}" font-size="${r1(3 * u)}" font-weight="600">${xml(def.name)} · 단위 mm</text><g stroke="#222" stroke-width="${r1(u / 6)}" stroke-linejoin="round">${polys}</g><path d="${lines}" fill="none" stroke="#b86e00" stroke-width="${r1(u / 6)}"/>${texts}`);
+  const polys = views.map(([ax, k, to]) => [...S].sort((p, q) => p.c[k] + p.e[k] - q.c[k] - q.e[k]).map(p => ({ pts: flat(p, ax).map(to), color: p.color })));
+  const dims = [[m, fy + H + 3 * u, m + W, fy + H + 3 * u, W], [m - 3 * u, fy, m - 3 * u, fy + b.y1, b.H], [m - 3 * u, top, m - 3 * u, top + D, D]] // 전체 가로·높이(바닥에서)·깊이
+    .map(([x1, y1, x2, y2, v]) => { const side = x1 === x2, [tx, ty] = side ? [u, 0] : [0, u]; return { side, v, x: (x1 + x2) / 2, y: (y1 + y2) / 2, lines: [[[x1 - tx, y1 - ty], [x1 + tx, y1 + ty]], [[x1, y1], [x2, y2]], [[x2 - tx, y2 - ty], [x2 + tx, y2 + ty]]] }; });
+  return { u, m, polys, dims, w: sx + D + m, h: fy + H + m };
+}
+const pathOf = dims => dims.flatMap(d => d.lines).map(([a, b]) => `M${a.map(r1).join(' ')}L${b.map(r1).join(' ')}`).join('');
+export function drawingSVG(def) {
+  const { u, m, dims, w, h, ...g } = drawing(def), polys = g.polys.flat().map(p => `<polygon points="${p.pts.map(v => v.map(r1).join()).join(' ')}" fill="${xml(p.color)}"/>`).join('');
+  const texts = dims.map(({ side, v, ...d }) => { const x = r1(d.x), y = r1(d.y); return side ? `<text x="${x}" y="${y}" dy="${r1(-u)}" text-anchor="middle" transform="rotate(-90 ${x} ${y})">${Math.round(v)}</text>` : `<text x="${x}" y="${y}" dy="${r1(2.8 * u)}" text-anchor="middle">${Math.round(v)}</text>`; }).join('');
+  return svg(w, h, 2.2 * u, `<text x="${r1(m)}" y="${r1(m)}" font-size="${r1(3 * u)}" font-weight="600">${xml(def.name)} · 단위 mm</text><g stroke="#222" stroke-width="${r1(u / 6)}" stroke-linejoin="round">${polys}</g><path d="${pathOf(dims)}" fill="none" stroke="#b86e00" stroke-width="${r1(u / 6)}"/>${texts}`);
 }
 // 방 평면도(PNG·인쇄가 같이 쓴다): 바닥, 벽(개구부 위·아래 조각은 빼고 유리는 다른 색)·기둥, 문 열림(점선), 가구 발자국(낮은 것부터)과 이름·W × D,
 // 치수: 위·왼쪽 바깥에 방 안치수, 문·창문이 있는 벽마다 바깥쪽에 모서리→개구부→모서리 이어 붙인 치수. 가구 발자국만 <polygon>이다
-export function planSVG(proj) {
-  const { room } = proj, u = Math.max(room.w, room.d) / 80, o = WT + 10 * u, P = pts => pts.map(([x, z]) => `${r1(x)},${r1(z)}`).join(' ');
-  const walls = wallBoxes(room, proj.openings, proj.blocks, proj.walls).filter(b => b.kind === 'glass' || b.kind === 'block' || (b.kind === 'wall' && b.h >= room.h)).map(b => `<rect x="${r1(b.x)}" y="${r1(b.z)}" width="${r1(b.w)}" height="${r1(b.d)}" fill="${b.kind === 'glass' ? '#7db7d8' : '#3a424b'}"/>`).join('');
-  const doors = proj.openings.filter(o => o.type === 'door').map(o => `M${P(doorZone(o)).replace(/ /g, 'L')}Z`).join('');
-  const label = (t, x, y, fs, w = 400) => `<text x="${r1(x)}" y="${r1(y)}" font-size="${r1(fs)}" font-weight="${w}" text-anchor="middle" dominant-baseline="central" paint-order="stroke" stroke="#fff" stroke-width="${r1(fs / 4)}" stroke-linejoin="round">${xml(t)}</text>`;
+function plan(proj) { // SVG·DXF가 같이 쓰는 내용: 벽·유리·기둥 상자, 문 열림, 낮은 것부터 늘어놓은 가구, 이름표, 치수
+  const { room } = proj, u = Math.max(room.w, room.d) / 80, dims = [];
+  const boxes = wallBoxes(room, proj.openings, proj.blocks, proj.walls).filter(b => b.kind === 'glass' || b.kind === 'block' || (b.kind === 'wall' && b.h >= room.h));
+  const doors = proj.openings.filter(o => o.type === 'door').map(doorZone);
   const items = proj.items.map(it => [defOf(proj, it), shape(proj, it), it]).sort((a, b) => a[1].y1 - b[1].y1);
-  const feet = items.map(([d, s]) => `<polygon points="${P(s.poly)}" fill="${partsOf(d)[0]?.color || '#ccc'}"/>`).join('');
-  const names = proj.rooms ? proj.rooms.map(({ name, area, mid: b }) => {
+  const names = proj.rooms ? proj.rooms.flatMap(({ name, area, mid: b }) => {
     const x = b.x + b.w / 2, z = b.z + b.d / 2, t = Math.min(u, b.w / 10, b.d / 5);
-    return label(name, x, z - t, Math.min(2 * t, b.w * .9 / name.length), 700) + label(area.toFixed(1) + ' m²', x, z + t, 1.5 * t);
-  }).join('')
-    : items.map(([d, s, it]) => label(d.name, it.x, it.z - u, 1.8 * u, 600) + label(`${Math.round(s.b.W)} × ${Math.round(s.b.D)}`, it.x, it.z + u, 1.4 * u)).join('');
-  let lines = '', texts = '';
+    return [[name, x, z - t, Math.min(2 * t, b.w * .9 / name.length), 700], [area.toFixed(1) + ' m²', x, z + t, 1.5 * t]];
+  })
+    : items.flatMap(([d, s, it]) => [[d.name, it.x, it.z - u, 1.8 * u, 600], [`${Math.round(s.b.W)} × ${Math.round(s.b.D)}`, it.x, it.z + u, 1.4 * u]]);
   const dim = (sg, s0, s1, off) => { // 벽 sg({ wall, at })의 구간 s0~s1을 벽 바깥 off에: 치수선, 양 끝 눈금, 가운데 숫자(세로 벽은 돌려 쓴다)
     if (s1 - s0 < 1) return;
-    const f = FRAMES[sg.wall](sg), pt = (s, t) => at(f, s, -t).map(r1).join(' '), [x, y] = at(f, (s0 + s1) / 2, -off - 1.6 * u).map(r1);
-    lines += `M${pt(s0, off)}L${pt(s1, off)}M${pt(s0, off - u)}L${pt(s0, off + u)}M${pt(s1, off - u)}L${pt(s1, off + u)}`;
-    texts += `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central"${'WE'.includes(sg.wall) ? ` transform="rotate(-90 ${x} ${y})"` : ''}>${Math.round(s1 - s0)}</text>`;
+    const f = FRAMES[sg.wall](sg), pt = (s, t) => at(f, s, -t), [x, y] = at(f, (s0 + s1) / 2, -off - 1.6 * u);
+    dims.push({ side: 'WE'.includes(sg.wall), v: s1 - s0, x, y, lines: [[pt(s0, off), pt(s1, off)], [pt(s0, off - u), pt(s0, off + u)], [pt(s1, off - u), pt(s1, off + u)]] });
   };
   for (const sg of proj.rooms ? [] : segs(room, proj.walls)) { // 집 전체에서는 방 사이에 치수선이 겹쳐 전체 치수만 표시한다
     const ops = proj.openings.filter(o => onSeg(sg, o));
@@ -980,10 +1011,99 @@ export function planSVG(proj) {
     cuts.slice(1).forEach((s, i) => dim(sg, cuts[i], s, WT + 2 * u));
   }
   dim({ wall: 'N', at: 0 }, 0, room.w, WT + 6 * u); dim({ wall: 'W', at: 0 }, 0, room.d, WT + 6 * u); // 전체(감싸는 크기)
+  return { u, boxes, doors, items, names, dims };
+}
+export function planSVG(proj) {
+  const { room } = proj, { u, boxes, doors, items, names, dims } = plan(proj), o = WT + 10 * u, P = pts => pts.map(([x, z]) => `${r1(x)},${r1(z)}`).join(' ');
+  const walls = boxes.map(b => `<rect x="${r1(b.x)}" y="${r1(b.z)}" width="${r1(b.w)}" height="${r1(b.d)}" fill="${b.kind === 'glass' ? '#7db7d8' : '#3a424b'}"/>`).join('');
+  const swing = doors.map(z => `M${P(z).replace(/ /g, 'L')}Z`).join('');
+  const label = ([t, x, y, fs, w = 400]) => `<text x="${r1(x)}" y="${r1(y)}" font-size="${r1(fs)}" font-weight="${w}" text-anchor="middle" dominant-baseline="central" paint-order="stroke" stroke="#fff" stroke-width="${r1(fs / 4)}" stroke-linejoin="round">${xml(t)}</text>`;
+  const feet = items.map(([d, s]) => `<polygon points="${P(s.poly)}" fill="${partsOf(d)[0]?.color || '#ccc'}"/>`).join('');
+  const texts = dims.map(d => { const x = r1(d.x), y = r1(d.y); return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central"${d.side ? ` transform="rotate(-90 ${x} ${y})"` : ''}>${Math.round(d.v)}</text>`; }).join('');
   const g = proj.bg, under = g ? `<image href="${xml(g.src)}" x="${r1(g.x)}" y="${r1(g.z)}" width="${r1(g.w)}" height="${r1(g.w * g.ar)}" opacity="${g.op}" preserveAspectRatio="none"/>` : ''; // 밑그림: 바닥 위·가구 아래
   return svg(room.w + 2 * o, room.d + 2 * o, 2.2 * u, `<g transform="translate(${r1(o)} ${r1(o)})">${(proj.floors || room.parts).map(p => `<rect x="${p.x}" y="${p.z}" width="${p.w}" height="${p.d}" fill="${p.color || room.floor}"/>`).join('')}${under}${walls}
-<path d="${doors}" fill="none" stroke="#3a424b" stroke-width="${r1(u / 8)}" stroke-dasharray="${r1(u)} ${r1(u * .7)}"/><g stroke="#3a424b" stroke-width="${r1(u / 12)}" stroke-linejoin="round">${feet}</g>${names}
-<path d="${lines}" fill="none" stroke="#b86e00" stroke-width="${r1(u / 8)}"/>${texts}<text x="${r1(-WT)}" y="${r1(room.d + WT + 8.5 * u)}" font-size="${r1(2.6 * u)}" font-weight="600">${xml(proj.name)} · 단위 mm</text></g>`);
+<path d="${swing}" fill="none" stroke="#3a424b" stroke-width="${r1(u / 8)}" stroke-dasharray="${r1(u)} ${r1(u * .7)}"/><g stroke="#3a424b" stroke-width="${r1(u / 12)}" stroke-linejoin="round">${feet}</g>${names.map(label).join('')}
+<path d="${pathOf(dims)}" fill="none" stroke="#b86e00" stroke-width="${r1(u / 8)}"/>${texts}<text x="${r1(-WT)}" y="${r1(room.d + WT + 8.5 * u)}" font-size="${r1(2.6 * u)}" font-weight="600">${xml(proj.name)} · 단위 mm</text></g>`);
+}
+
+/* ---------- DXF (R12 = AC1009, mm, 1:1): 판재 배치도, 치수 도면, 평면도. 가장 널리 읽히는 옛 형식이라 단위 표시가 없다 ---------- */
+// 층 이름은 R12 규칙(영문 대문자·숫자·_)을 따른다. 값 = AutoCAD 색 번호. CNC는 CUT만 켜고 쓴다
+const LAYERS = { SHEET: 8, CUT: 7, OUTLINE: 7, HIDDEN: 8, WALL: 7, COLUMN: 7, WINDOW: 5, DOOR: 3, FURNITURE: 30, DIM: 1, TEXT: 7 };
+function dxf(base) { // 받는 좌표는 SVG처럼 y가 아래로. base = DXF의 y 0이 될 y
+  const out = [], used = new Set(), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity], n = v => +v.toFixed(3) || 0;
+  const xy = ([x, y], k = 0) => { const p = [n(x), n(base - y)]; p.forEach((v, i) => { lo[i] = Math.min(lo[i], v); hi[i] = Math.max(hi[i], v); }); return [10 + k, p[0], 20 + k, p[1], 30 + k, 0]; };
+  const add = (type, layer, ...v) => { used.add(layer); out.push(0, type, 8, layer, ...v); };
+  // 한글 등은 \U+XXXX로 적어 파일이 ASCII로만 남는다. 줄바꿈이 섞인 이름은 파일 구조를 깨므로 공백으로
+  const esc = t => String(t).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/[^\x20-\x7e]/gu, ch => ch.length > 1 ? '?' : '\\U+' + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));
+  return {
+    line: (layer, a, b) => add('LINE', layer, ...xy(a), ...xy(b, 1)),
+    poly(layer, pts) { add('POLYLINE', layer, 66, 1, 10, 0, 20, 0, 30, 0, 70, 1); for (const p of pts) add('VERTEX', layer, ...xy(p)); add('SEQEND', layer); }, // 닫힌 선
+    rect(layer, x, y, w, h) { this.poly(layer, [[x, y + h], [x + w, y + h], [x + w, y], [x, y]]); },
+    text: (layer, t, x, y, h, { left, side } = {}) => add('TEXT', layer, ...xy([x, y]), 40, n(h), 1, esc(t), 50, side ? 90 : 0, 7, 'KR', ...(left ? [] : [72, 1, ...xy([x, y], 1), 73, 2])), // 기본은 가운데 맞춤, left는 왼쪽 아래가 (x, y)
+    dims(list, u) { for (const d of list) { for (const [a, b] of d.lines) this.line('DIM', a, b); this.text('DIM', Math.round(d.v), d.x + (d.dx || 0), d.y + (d.dy || 0), 1.6 * u, d); } },
+    end() {
+      const table = (name, rows) => [0, 'TABLE', 2, name, 70, rows.length, ...rows.flat(), 0, 'ENDTAB'], ext = v => v.map(x => (Number.isFinite(x) ? x : 0));
+      return [0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', ...[['$EXTMIN', ext(lo)], ['$EXTMAX', ext(hi)]].flatMap(([k, [x, y]]) => [9, k, 10, x, 20, y, 30, 0]), 0, 'ENDSEC', 0, 'SECTION', 2, 'TABLES',
+        ...table('LTYPE', [[0, 'LTYPE', 2, 'CONTINUOUS', 70, 0, 3, 'Solid line', 72, 65, 73, 0, 40, 0], [0, 'LTYPE', 2, 'DASHED', 70, 0, 3, 'Dashed', 72, 65, 73, 2, 40, 30, 49, 20, 49, -10]]),
+        ...table('LAYER', ['0', ...used].map(k => [0, 'LAYER', 2, k, 70, 0, 62, LAYERS[k] || 7, 6, k === 'HIDDEN' || k === 'DOOR' ? 'DASHED' : 'CONTINUOUS'])),
+        ...table('STYLE', [[0, 'STYLE', 2, 'KR', 70, 0, 40, 0, 41, 1, 50, 0, 71, 0, 42, 2.5, 3, 'malgun.ttf', 4, '']]), 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES', ...out, 0, 'ENDSEC', 0, 'EOF']
+        .join('\r\n') + '\r\n';
+    },
+  };
+}
+export function nestDXF(groups, o) { // 첫 원판의 왼쪽 아래가 원점. 원판은 아래로 200mm씩 띄워 쌓고, 조각은 닫힌 선이다(톱날 두께는 조각 사이에 이미 비어 있다)
+  const f = dxf(o.W);
+  let y = 0;
+  for (const g of groups) g.sheets.forEach((sheet, i) => {
+    f.rect('SHEET', 0, y, o.L, o.W); f.text('TEXT', `${g.T}mm ${colorName(g.color)} ${i + 1}/${g.sheets.length}`, 0, y - 40, 48, { left: true });
+    for (const p of sheet) { const t = `${p.name} ${p.l}×${p.w}`; f.rect('CUT', p.x, y + p.y, p.l, p.w); f.text('TEXT', t, p.x + p.l / 2, y + p.y + p.w / 2, Math.max(5, Math.min(30, p.w * .4, p.l / t.length / 1.1))); }
+    y += o.W + 200;
+  });
+  return f.end();
+}
+// 뒤에서부터 늘어놓은 볼록 다각형의 변 → { seen, hid }: 앞 다각형 안쪽을 지나는 구간은 hid. 한 직선 위의 겹친 선은 하나로 합친다(맞붙은 판재의 변, 보이는 선 밑의 숨은 선)
+function edges(polys) {
+  const lines = new Map(), E = .01;
+  const join = list => list.sort((a, b) => a[0] - b[0]).reduce((r, [a, b]) => { if (r.length && a <= r.at(-1)[1] + E) r.at(-1)[1] = Math.max(r.at(-1)[1], b); else r.push([a, b]); return r; }, []);
+  const minus = (list, holes) => holes.reduce((r, [a, b]) => r.flatMap(([s, t]) => [[s, Math.min(t, a)], [Math.max(s, b), t]].filter(([p, q]) => q - p > E)), list);
+  const faces = polys.map(({ pts }) => { // 변마다 안쪽을 향하는 단위 법선과 거리
+    const area = pts.reduce((s, [x, y], i) => { const q = pts[(i + 1) % pts.length]; return s + x * q[1] - q[0] * y; }, 0), k = Math.sign(area);
+    return pts.map(([x, y], i) => { const q = pts[(i + 1) % pts.length], l = Math.hypot(q[0] - x, q[1] - y) || 1, n = [-(q[1] - y) / l * k, (q[0] - x) / l * k]; return [...n, n[0] * x + n[1] * y]; });
+  });
+  polys.forEach(({ pts }, i) => pts.forEach((a, j) => {
+    const b = pts[(j + 1) % pts.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l < E) return;
+    let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    if (u[0] < -1e-9 || (u[0] < 1e-9 && u[1] < 0)) u = [-u[0], -u[1]]; // 반대로 그은 변도 같은 직선으로
+    const c = u[0] * a[1] - u[1] * a[0], pos = p => p[0] * u[0] + p[1] * u[1], s = [pos(a), pos(b)].sort((m, n) => m - n), key = [u[0] * 1e4, u[1] * 1e4, c * 10].map(Math.round).join();
+    const holes = faces.slice(i + 1).flatMap(f => { // 직선 p = t·u + c·(−u1, u0)을 앞 다각형의 모든 변으로 자른다
+      let [t0, t1] = s;
+      for (const [nx, ny, d] of f) { const k = nx * u[0] + ny * u[1], h = c * (ny * u[0] - nx * u[1]) - d; if (Math.abs(k) < 1e-9) { if (h < E) return []; } else if (k > 0) t0 = Math.max(t0, -h / k); else t1 = Math.min(t1, -h / k); }
+      return t1 - t0 > E ? [[t0, t1]] : [];
+    });
+    const r = lines.get(key) || { u, c, seen: [], hid: [] };
+    r.seen.push(...minus([s], holes)); r.hid.push(...holes); lines.set(key, r);
+  }));
+  const out = { seen: [], hid: [] };
+  for (const { u, c, ...r } of lines.values()) { const seen = join(r.seen), at = t => [t * u[0] - c * u[1], t * u[1] + c * u[0]]; for (const [k, list] of [['seen', seen], ['hid', minus(join(r.hid), seen)]]) out[k].push(...list.map(v => v.map(at))); }
+  return out;
+}
+export function drawingDXF(def) { // drawingSVG와 같은 배치. 색을 덮어 가리는 대신 가려진 선을 HIDDEN 층의 점선으로 나눈다
+  const { u, m, polys, dims, h } = drawing(def), f = dxf(h);
+  for (const view of polys) { const { seen, hid } = edges(view); for (const [a, b] of seen) f.line('OUTLINE', a, b); for (const [a, b] of hid) f.line('HIDDEN', a, b); }
+  f.dims(dims.map(d => ({ ...d, ...(d.side ? { dx: -1.8 * u } : { dy: 2 * u }) })), u);
+  f.text('TEXT', `${def.name} · 단위 mm`, m, m, 2.2 * u, { left: true });
+  return f.end();
+}
+export function planDXF(proj) { // planSVG와 같은 내용(밑그림·바닥색은 뺀다). 방의 왼쪽 아래 안쪽 모서리가 원점. 벽은 이어진 덩어리의 윤곽선만 그린다
+  const { room } = proj, { u, boxes, doors, items, names, dims } = plan(proj), f = dxf(room.d), rect = (k, b) => f.rect(k, b.x, b.z, b.w, b.d);
+  for (const s of segs({ w: 0, d: 0, parts: boxes.filter(b => b.kind === 'wall') })) { const w = FRAMES[s.wall](s); f.line('WALL', at(w, s.s0, 0), at(w, s.s1, 0)); }
+  for (const b of boxes) if (b.kind !== 'wall') rect(b.kind === 'glass' ? 'WINDOW' : 'COLUMN', b);
+  for (const z of doors) f.poly('DOOR', z);
+  for (const [, s] of items) f.poly('FURNITURE', s.poly);
+  for (const [t, x, z, fs] of names) f.text('TEXT', t, x, z, fs * .75);
+  f.dims(dims, u); f.text('TEXT', `${proj.name} · 단위 mm`, -WT, room.d + WT + 8.5 * u, 2 * u, { left: true });
+  return f.end();
 }
 
 /* ---------- 프로젝트(방 하나). library는 계산용으로 달려 있을 뿐, 모든 방이 같은 목록을 본다(adopt) ---------- */
@@ -1153,9 +1273,9 @@ export function newProject(name, example, lib) { // lib: 이미 있는 가구 �
     items: [put('rug', 1500, 2300), put('bed', 1500, 1050), put('wardrobe', 3880, 700, -90), put('desk', 3300, 3250, 180), put('chair', 3300, 2700), put('drawers', 245, 2900, 90)],
   }) });
 }
-// 파일 하나를 압축 없이 담은 ZIP(.dae를 저장할 수 없는 아티팩트용). 이름은 UTF-8
-export function zip(name, text) {
-  const enc = new TextEncoder(), n = enc.encode(name), data = enc.encode(text);
+// 파일 하나를 압축 없이 담은 ZIP(.dae·.glb·.dxf를 저장할 수 없는 아티팩트용). 내용은 문자열이나 바이트, 이름은 UTF-8
+export function zip(name, body) {
+  const enc = new TextEncoder(), n = enc.encode(name), data = typeof body === 'string' ? enc.encode(body) : body;
   let crc = ~0;
   for (const b of data) { crc ^= b; for (let i = 0; i < 8; i++) crc = crc >>> 1 ^ (crc & 1 && 0xedb88320); }
   // 공통 필드: 필요 버전 2.0, UTF-8 이름, 무압축, 시각 0, 날짜 1980-01-01, CRC, 크기 둘, 이름 길이, 추가 필드 0

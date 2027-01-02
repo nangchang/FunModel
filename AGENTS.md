@@ -33,14 +33,15 @@ npm run test:e2e                                       # Chromium 전체 화면 
 - 방 모양 `room.parts = [{ id, x, z, w, d }]`: 축 정렬 사각형 조각의 합집합(겹치거나 맞붙으면 이어짐). 조각이 하나면 늘 (0,0)이고 치수는 `room.w`·`room.d`가 정한다. 둘 이상이면 `room.w`·`room.d`는 sanitize가 다시 계산한 원점부터 감싸는 크기다(카메라·빈자리 훑기·SVG 크기는 이것을 쓴다). 기하는 조각 경계의 압축 격자 하나로: `inside`, `cells`(안쪽·바깥 칸 사각형), `segs`(둘레 벽 조각 `{ wall, at, s0, s1 }`, wall = 방의 위(N)/아래(S)/왼(W)/오른(E) 벽, at = 벽 선 좌표, s = 벽을 따라가는 절대 좌표), `reach`(점에서 네 방향으로 닿는 벽).
 - 문·창문 `{ wall, at, pos, ... }`: `at`으로 붙은 벽 선, `pos`는 벽을 따라가는 절대 좌표(사각형 방에서는 모서리에서 잰 값과 같다). `fixOpening`이 같은 방향 벽 조각 중 가장 가까운 줄·구간에 붙인다(at 없는 예전 저장본은 바깥 벽, 벽이 사라지면 가까운 벽으로 옮김). 벽 좌표계 `FRAMES[wall]({ at })`는 벽 조각·개구부 객체에서 바로 만든다(`spanBox(sg, ...)`, `doorZone(o)`).
 - 안쪽 벽 `proj.walls = [{ id, dir, x, z, len }]`: 축 정렬 선분(`h`는 (x, z)에서 +x로, `v`는 +z로). 두께 `WT`는 선 양쪽에 반씩, 높이는 방 높이. `fixWall`이 범위를 맞춘다(감싸는 상자 안, 길이 300 이상, 100개까지). `segs(room, walls)`가 둘레 벽 뒤에 면마다 하나씩 `{ ..., inner: id }`를 덧붙인다(가로 벽은 N(아래를 보는 면)·S, 세로 벽은 W(오른쪽을 보는 면)·E). wall의 뜻이 둘레 벽과 같아 `FRAMES`·`doorZone`·`spanBox`가 그대로 통하고, 문을 붙인 면이 곧 열리는 쪽이다. `wallBoxes(room, openings, blocks, walls)`는 안쪽 벽을 한 번만(`inner: true`, `id`, wall 없음) 만들고 어느 면의 개구부든 뚫는다. `segs`를 쓰는 곳(`fixOpening`, `reach`, `planSVG`, 화면의 끌기 붙이기·벽 선택)은 모두 walls를 넘겨받는다.
-- DAE 내보내기는 Z_UP으로 바꾼다: (X,Y,Z) = (x, −z, y).
+- DAE 내보내기는 Z_UP으로 바꾼다: (X,Y,Z) = (x, −z, y). GLB(`toGLB`)는 축이 모델과 같고 m 단위다. 둘 다 `exportNodes`의 상자를 쓴다.
+- DXF(`nestDXF`·`drawingDXF`·`planDXF`)는 R12(AC1009), mm, y 위로다. 문자열은 `\U+XXXX`로 적은 ASCII이고 층 이름은 `LAYERS`에 있다. 도면과 평면도의 배치·치수는 `drawing(def)`·`plan(proj)`이 만들어 SVG와 DXF가 같이 쓴다. `edges`가 가려진 선을 `HIDDEN` 층으로 나눈다.
 
 ### 데이터 모델
 - 가구 정의(def)는 두 종류: `KINDS`의 생성기(`kind` + `params`, `fields`가 폼·기본값·범위를 정함) 또는 `kind: 'custom'`(`parts` 직접 편집). `partsOf(def)`가 부품 목록을 준다.
 - `partsOf`는 `def.params` 객체를 키로 WeakMap 캐시한다. 치수를 바꿀 때는 params를 고치지 말고 새 객체로 갈아 끼운다(`d.params = { ...d.params, [k]: v }`).
 - 서랍 생성기와 `productionIssue(def)`는 `drawerLayout`의 몸통 치수 판정을 공유한다. 몸통이 들어가지 않는 치수도 저장·불러오기와 되돌리기가 가능하다. 제작 목록·CSV·판재 배치·부품 직접 편집 전환은 치수를 고친 뒤에 사용한다.
 - 부품의 선택 표시: `hw`(사서 쓰는 것. 재단 목록에서 빠지고 구매 목록에 들어간다), `role`(`'doorL' | 'doorR' | 'drawer'`, L·R은 경첩 쪽). 생성기만 붙이고 `part()`는 허용 값만 남긴다. `buyList`가 이것으로 경첩·서랍 레일 수를 센다.
-- 기성품 생성기(`KINDS[kind].ready`)는 치수에 비례하는 `hw` 부품으로 모양을 만들고, `buyList(parts, def)`에서 완제품 하나로 센다. 부품의 `profile`은 3D·미리보기용 곡면으로, 직접 편집 전환 때도 `part()`가 허용 값만 남긴다. 간섭·도면·DAE는 부품의 치수 상자를 쓴다.
+- 기성품 생성기(`KINDS[kind].ready`)는 치수에 비례하는 `hw` 부품으로 모양을 만들고, `buyList(parts, def)`에서 완제품 하나로 센다. 부품의 `profile`은 3D·미리보기용 곡면으로, 직접 편집 전환 때도 `part()`가 허용 값만 남긴다. 간섭·도면·DAE·GLB는 부품의 치수 상자를 쓴다.
 - 가구 목록(library)은 방과 따로 하나뿐이고 모든 방이 함께 쓴다. 메모리에서는 `store.library`와 지금 방의 `proj.library`가 같은 배열이다(`setProj`). 저장할 때는 방에서 library를 빼고 최상위에 한 번만 쓴다.
 - 다른 곳에서 온 목록(백업 파일, 가구만 내보낸 파일, v1 저장본)은 `adopt(library, p)`로 합친다. 내용이 같으면 있던 것을 쓰고, id만 겹치고 내용이 다르면 새 id를 주며 `p.items[].def`도 따라 바꾼다.
 - 규격 가구는 `useDef(library, entry)`로 공용 목록에 넣는다(내용이 같은 것이 있으면 그것, 없으면 새 id로 push). `findDef`는 찾기만 한다. 견주기는 `adopt`와 같은 `same`이라 sanitize가 만드는 모양(키 순서, 다 채운 params)으로 만들어 견준다. 목록에 이미 있는 규격 항목은 가구 탭에서 숨긴다.
@@ -71,7 +72,7 @@ npm run test:e2e                                       # Chromium 전체 화면 
 - 모든 변경은 `commit(fn)`: 되돌리기용으로 `proj`를 JSON 스냅숏 → `fn`이 `proj`를 직접 고침 → `refresh()` = `sanitize` → 장면 `rebuild()` → `renderPanel()` → `save()`로 보류본 기록과 주 저장본 반영을 예약한다. 방을 바꾸거나 집 모드를 드나들면 되돌리기 기록은 비워진다.
 - 집 모드는 집·층 목록을 복제하고 방 목록·각 방 객체·openings 배열을 얕게 복사한다. 현재 집과 방, 선택한 방(ui.roomId), 없앤 벽도 기록한다. 집·층 선택을 바꾸면 기록은 비운다. 위치는 home 객체를 교체하고 연결문은 openings에 추가한다. 모양 편집·분할·병합은 `reshapeRoom`·`splitRoom`·`mergeRooms`에서 집 좌표를 유지한 새 방을 만들어 sanitize한다. `draft.projects`로 미리 보고 적용할 때만 한 번에 방 목록을 교체한다.
 - 오류 안내는 `index.html` 머리의 인라인 일반 스크립트다(app.js가 못 열려도 떠야 해서 모듈보다 먼저, 예전 문법으로). 확장·다른 출처 오류는 거른다. app.js는 `window.fmBar(msg, head, keep)`로 같은 막대를 쓴다.
-- 아티팩트: `scripts/artifact.mjs`가 원본을 `dist/artifact`로 복사하며 `<html data-artifact="공개 주소">`, 문서 안 아이콘(`#i-이름`), `data-theme` 테마 규칙을 바꾸고 검색용 설명(`claude:search`, 600자 안)과 썸네일(`thumb.png`) 링크를 넣는다. 바꿀 자리를 못 찾으면 멈춘다. app.js는 이 속성(`site`)이 있고 `file://`이 아니면(`boxed`) `download()`를 `claude.use('downloads')`(`saver`)로 넘기고(`.dae`는 허용 확장자가 아니라 `M.zip`에 담는다), 인쇄·웹 공유를 감추고, 공유 링크를 공개 주소로 만든다. 새 파일(`src/`, `vendor/`)을 더하면 스크립트의 복사 목록에도 넣는다.
+- 아티팩트: `scripts/artifact.mjs`가 원본을 `dist/artifact`로 복사하며 `<html data-artifact="공개 주소">`, 문서 안 아이콘(`#i-이름`), `data-theme` 테마 규칙을 바꾸고 검색용 설명(`claude:search`, 600자 안)과 썸네일(`thumb.png`) 링크를 넣는다. 바꿀 자리를 못 찾으면 멈춘다. app.js는 이 속성(`site`)이 있고 `file://`이 아니면(`boxed`) `download()`를 `claude.use('downloads')`(`saver`)로 넘기고(`.dae`·`.glb`·`.dxf`는 허용 확장자가 아니라 `M.zip`에 담는다), 인쇄·웹 공유를 감추고, 공유 링크를 공개 주소로 만든다. 새 파일(`src/`, `vendor/`)을 더하면 스크립트의 복사 목록에도 넣는다.
 - 한 파일: `scripts/single.mjs`가 `artifact.mjs`를 먼저 돌린 뒤 그 사본을 `dist/FunModel.html`로 합친다. 아티팩트 CSP가 `data:`·`blob:` 모듈을 막아 모듈마다 인라인 `<script type="module">`로 넣고 줄 머리의 정적 import·export만 `$m[이름]`으로 바꾼다(동적 import·default export는 못 바꾼다). 새 모듈은 `MODULES`에 의존 순서대로 넣는다. 못 바꾼 import·없는 이름·남은 상대 주소가 있으면 멈춘다. `file://`로 열면 `boxed`가 거짓이라 막힌 기능을 웹처럼 쓰고, `site`(공유 링크 주소)는 그대로다.
 - `alert`·`prompt`·`confirm`은 아티팩트에서 막히므로 쓰지 않는다. 묻는 것은 `ask(title, hint, ok, value)`(Promise, `#menu` 대화상자), 알림은 `toast`다.
 - 이벤트 연결은 속성으로 한다. `data-a="이름"` 클릭 → `ACT[이름](dataset)`. 입력 `data-f="범위.키"` 변경 → `apply` → `SET[범위](k, v, raw)`. `ui.` 범위는 화면 상태만 바꾸고 commit하지 않는다.

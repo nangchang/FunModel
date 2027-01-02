@@ -512,12 +512,12 @@ test('개별 백업: 방·가구 파일에 버전을 싣고 무버전은 읽으�
   await expect.poll(() => page.evaluate(() => app.store.library.some(d => d.name === '무버전 가구'))).toBe(true);
 });
 
-test('내보내기: 버튼이 다 있고 전체 백업·방 저장·평면도 PNG·DAE가 내려받아진다', async ({ page }) => {
+test('내보내기: 버튼이 다 있고 전체 백업·방 저장·평면도 PNG·DXF·DAE·GLB가 내려받아진다', async ({ page }) => {
   await example(page);
   await page.locator('[data-a=exports]').click();
-  for (const a of ['dae', 'png', 'print', 'shot', 'share', 'json', 'backup', 'import']) await expect(page.locator(`#menu [data-a=${a}]`)).toBeVisible();
+  for (const a of ['dae', 'glb', 'dxf', 'png', 'print', 'shot', 'share', 'json', 'backup', 'import']) await expect(page.locator(`#menu [data-a=${a}]`)).toBeVisible();
   await page.keyboard.press('Escape');
-  for (const [a, ext] of [['backup', '.json'], ['json', '.json'], ['png', '.png'], ['dae', '.dae']]) {
+  for (const [a, ext] of [['backup', '.json'], ['json', '.json'], ['png', '.png'], ['dae', '.dae'], ['glb', '.glb'], ['dxf', '.dxf']]) {
     await page.locator('[data-a=exports]').click();
     const [dl] = await Promise.all([page.waitForEvent('download'), page.locator(`#menu [data-a=${a}]`).click()]);
     expect(dl.suggestedFilename().endsWith(ext)).toBe(true);
@@ -871,7 +871,7 @@ test('낮은 4단 서랍장: 치수를 고치거나 되돌려야 제작 목록�
   await expect(panel.locator('[data-a=toCustom]')).toBeDisabled();
   await panel.locator('[data-v=cut]').click();
   await expect(panel.getByRole('alert')).toContainText('3단');
-  await expect(panel.locator('table.cut, [data-a=csv], [data-a=nestSvg]')).toHaveCount(0);
+  await expect(panel.locator('table.cut, [data-a=csv], [data-a=nestSvg], [data-a=nestDxf]')).toHaveCount(0);
   await page.locator('header [data-a=exports]').click();
   await expect(page.locator('#menu [data-a=csv]')).toBeDisabled();
   await expect(page.locator('#menu')).toContainText('서랍 몸통');
@@ -884,6 +884,9 @@ test('낮은 4단 서랍장: 치수를 고치거나 되돌려야 제작 목록�
   await expect(panel.locator('table.cut tr', { hasText: '서랍 옆판' }).locator('td').last()).toHaveText('8');
   await expect(panel.locator('table.cut tr', { hasText: '서랍 레일' }).locator('td').last()).toHaveText('4');
   await expect(panel.locator('[data-a=nestSvg]')).toBeEnabled();
+  const [nest] = await Promise.all([page.waitForEvent('download'), panel.locator('[data-a=nestDxf]').click()]);
+  expect(nest.suggestedFilename()).toBe('서랍장_판재배치.dxf');
+  expect(readFileSync(await nest.path(), 'utf8')).toMatch(/^0\r\nSECTION[^]+\r\nCUT\r\n[^]+EOF\r\n$/);
   await page.locator('header [data-a=exports]').click();
   const pending = page.waitForEvent('download');
   await page.locator('#menu [data-a=csv]').click();

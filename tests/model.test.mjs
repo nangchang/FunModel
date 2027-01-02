@@ -1170,6 +1170,80 @@ test('방 병합: 어긋난 두 방의 외곽과 중복 id를 처리하고, 떨�
   assert.match(M.mergeRooms(a, b), /공유 벽이 있는/);
 });
 
+// DXF를 (코드, 값) 쌍으로 읽어 도형마다 { type, layer, v: { 코드: [값...] } }로. 꼭짓점은 앞 POLYLINE의 pts에 모은다
+const readDXF = s => {
+  const L = s.split('\r\n'), ents = [];
+  assert.ok(/^[\x20-\x7e\r\n]*$/.test(s) && !/NaN|Infinity|undefined/.test(s), 'ASCII만, 깨진 수 없음');
+  assert.equal(L.pop(), ''); assert.equal(L.length % 2, 0); assert.deepEqual(L.slice(-2), ['0', 'EOF']);
+  for (let i = L.indexOf('ENTITIES') + 1; L[i + 1] !== 'ENDSEC'; i += 2) {
+    assert.match(L[i], /^\d+$/);
+    if (L[i] === '0') ents.push({ type: L[i + 1], v: {} }); else (ents.at(-1).v[L[i]] ||= []).push(L[i + 1]);
+  }
+  const out = [], n = (e, k) => +e.v[k][0];
+  for (const e of ents) { e.layer = e.v[8][0]; if (e.type === 'VERTEX') out.at(-1).pts.push([n(e, 10), n(e, 20)]); else if (e.type !== 'SEQEND') out.push(Object.assign(e, { pts: e.type === 'LINE' ? [[n(e, 10), n(e, 20)], [n(e, 11), n(e, 21)]] : [] })); }
+  for (const l of new Set(out.map(e => e.layer))) assert.ok(s.includes(`\r\nLAYER\r\n2\r\n${l}\r\n`), '쓴 층은 표에 있다: ' + l);
+  return out;
+};
+const on = (list, layer) => list.filter(e => e.layer === layer), sized = e => [0, 1].map(k => Math.max(...e.pts.map(p => p[k])) - Math.min(...e.pts.map(p => p[k])));
+
+test('DXF 판재 배치도: 조각이 제 치수의 닫힌 선이고 원판마다 원점에서 쌓인다, 이름의 줄바꿈은 구조를 못 깬다', () => {
+  const o = M.cutOpts(), groups = M.nest([{ L: 1200, W: 600, T: 18, color: '#d8b98b', name: '옆판\n0\r\nEOF', n: 5 }], o), d = readDXF(M.nestDXF(groups, o));
+  assert.deepEqual([on(d, 'SHEET').length, on(d, 'CUT').length], [2, 5]);
+  assert.ok(on(d, 'CUT').every(e => e.type === 'POLYLINE' && e.v[70][0] === '1' && sized(e).join() === '1200,600'));
+  assert.deepEqual(on(d, 'SHEET').map(e => e.pts[0]), [[0, 0], [0, -1420]]);
+  assert.deepEqual(on(d, 'CUT')[0].pts[3], [0, 1220], '첫 조각은 원판 왼쪽 위');
+  assert.ok(on(d, 'TEXT').some(e => e.v[1][0] === '\\U+C606\\U+D310 0  EOF 1200\\U+00D7600'));
+  assert.deepEqual(readDXF(M.nestDXF([], o)), [], '놓을 조각이 없어도 열리는 파일');
+});
+
+test('DXF 도면: 가려진 선은 HIDDEN, 겹친 선은 하나로, 전체 치수', () => {
+  const draw = (...parts) => readDXF(M.drawingDXF({ name: 'a', kind: 'custom', parts: parts.map(M.part) })), len = list => list.reduce((s, { pts: [a, b] }) => s + Math.hypot(a[0] - b[0], a[1] - b[1]), 0);
+  const big = { w: 200, d: 10, h: 200 };
+  assert.equal(len(on(draw(big, { w: 100, d: 100, h: 100, z: 10 }), 'HIDDEN')), 0, '앞 상자의 변과 겹친 판의 변은 보이는 선이다');
+  assert.equal(len(on(draw({ ...big, z: 50 }, { w: 100, d: 50, h: 20, x: 50, y: 90 }), 'HIDDEN')), 240, '앞판에 가린 가로대는 정면도에서 둘레가 통째로 점선');
+  // 맞붙은 상자 둘: 그림마다 바깥 변은 이어진 한 줄, 맞닿은 변은 한 번만
+  const two = on(draw({ w: 100, d: 100, h: 100 }, { w: 100, d: 100, h: 100, x: 100 }), 'OUTLINE');
+  assert.deepEqual([two.length, len(two)], [5 + 5 + 4, 2 * (400 + 300) + 400]);
+  const all = draw(big); assert.deepEqual(on(all, 'DIM').filter(e => e.type === 'TEXT').map(e => e.v[1][0]), ['200', '200', '10']);
+  for (const d of CATALOG) readDXF(M.drawingDXF(d));
+  readDXF(M.drawingDXF({ name: '빈 가구', kind: 'custom', parts: [] }));
+});
+
+test('DXF 평면도: 방 안쪽 모서리가 원점이고 벽은 이어진 윤곽선, 가구·문·치수가 층마다 있다', () => {
+  const p = example(), d = readDXF(M.planDXF(p)), wall = on(d, 'WALL').flatMap(e => e.pts), { w, d: D } = p.room;
+  const r = k => [Math.min(...wall.map(q => q[k])), Math.max(...wall.map(q => q[k]))];
+  assert.deepEqual([r(0), r(1)], [[-100, w + 100], [-100, D + 100]], '바깥 면까지');
+  assert.deepEqual([on(d, 'FURNITURE').length, on(d, 'DOOR').length, on(d, 'WINDOW').length], [p.items.length, 1, 1]);
+  const bare = M.sanitize({ ...p, openings: [], items: [] }); // 개구부가 없으면 벽은 안팎 사각형 둘: 모서리에서 벽끼리 만나는 선이 없다
+  assert.equal(on(readDXF(M.planDXF(bare)), 'WALL').length, 8);
+  const bed = p.items[1], f = on(d, 'FURNITURE').find(e => sized(e).join() === [M.shape(p, bed).b.W, M.shape(p, bed).b.D].join());
+  assert.ok(f.pts.some(q => q[1] === D - (bed.z - M.shape(p, bed).b.D / 2)), '평면도 아래(z+)가 DXF의 아래(y−)');
+});
+
+test('GLB: 청크 구조, 색, 꼭짓점이 모델과 같은 자리(m)에 있고 면이 바깥을 향한다', () => {
+  const read = u8 => { const v = new DataView(u8.buffer), n = v.getUint32(12, true); assert.deepEqual([v.getUint32(0, true), v.getUint32(4, true), v.getUint32(8, true), u8.length % 4], [0x46546c67, 2, u8.length, 0]); return { j: JSON.parse(new TextDecoder().decode(u8.subarray(20, 20 + n))), v, bin: 28 + n }; };
+  const p = example(), nodes = M.exportNodes(p), { j } = read(M.toGLB(nodes));
+  assert.equal(j.scenes[0].nodes.length, nodes.length);
+  assert.equal(j.nodes.length, nodes.reduce((s, n) => s + 1 + n.boxes.length, 0));
+  assert.ok(j.nodes.some(n => n.name === '옷장'));
+  const rot = ([x, y, z, w], a) => { const t = [2 * (y * a[2] - z * a[1]), 2 * (z * a[0] - x * a[2]), 2 * (x * a[1] - y * a[0])]; return [a[0] + w * t[0] + y * t[2] - z * t[1], a[1] + w * t[1] + z * t[0] - x * t[2], a[2] + w * t[2] + x * t[1] - y * t[0]]; };
+  const near = (a, b) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 2e-6, `${a} ≠ ${b}`));
+  const box = { name: '판', w: 100, d: 20, h: 10, x: 30, y: 40, z: 50, rx: 20, ry: 35, rz: -50, color: '#ff8000' }, one = read(M.toGLB([{ name: 'a', x: 1000, y: 200, z: 3000, rot: 30, boxes: [box] }])), [leaf, root] = one.j.nodes;
+  const R = M.rotOf(box), co = Math.cos(M.DEG * 30), si = Math.sin(M.DEG * 30), P = i => [0, 1, 2].map(k => one.v.getFloat32(one.bin + (i * 3 + k) * 4, true)), seen = new Set();
+  for (let i = 0; i < 24; i++) {
+    const q = P(i), got = rot(root.rotation, rot(leaf.rotation, q.map((x, k) => x * leaf.scale[k])).map((x, k) => x + leaf.translation[k])).map((x, k) => x + root.translation[k]);
+    const s = [q[0] * 100, q[1] * 10, q[2] * 20], [x, y, z] = R.map((r, k) => r[0] * s[0] + r[1] * s[1] + r[2] * s[2] + [80, 45, 60][k]);
+    near(got, [1000 + x * co + z * si, 200 + y, 3000 - x * si + z * co].map(v => v / 1000)); seen.add(q.join());
+  }
+  assert.equal(seen.size, 8);
+  for (let t = 0; t < 12; t++) {
+    const k = [0, 1, 2].map(i => one.v.getUint16(one.bin + 576 + (t * 3 + i) * 2, true)), [A, B, C] = k.map(P), N = [0, 1, 2].map(i => one.v.getFloat32(one.bin + 288 + (k[0] * 3 + i) * 4, true)), a = B.map((x, i) => x - A[i]), b = C.map((x, i) => x - A[i]);
+    near([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], N); assert.ok(N.reduce((s, x, i) => s + x * A[i], 0) > 0);
+  }
+  assert.deepEqual(one.j.materials[0].pbrMetallicRoughness.baseColorFactor, [1, .21586, 0, 1], '선형 색');
+  assert.equal(read(M.toGLB(M.exportNodes(null, { name: '빈 가구', kind: 'custom', parts: [] }))).j.meshes, undefined);
+});
+
 test('zip: 표준 압축 풀기로 이름과 내용이 그대로 나온다', () => {
   const dir = mkdtempSync(join(tmpdir(), 'funmodel-')), file = join(dir, 'a.zip'), text = M.toDAE(M.exportNodes(example())) + '한글';
   try {

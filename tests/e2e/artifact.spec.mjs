@@ -36,7 +36,7 @@ for (const [kind, single] of [['아티팩트', false], ['한 파일', true]]) te
   await frame.locator('#start [data-a=start]').click();
   await frame.locator('#pbody [data-a=add]').first().click();
   expect(await frame.locator('header .modes .ico').first().evaluate(el => el.querySelector('use').getBoundingClientRect().width)).toBeGreaterThan(0); // 문서 안에 넣은 아이콘이 그려진다
-  for (const [a, name, head] of [['png', /\.png$/, [137, 80, 78, 71]], ['shot', /\.png$/, [137, 80, 78, 71]], ['dae', /\.zip$/, [80, 75, 3, 4]], ['backup', /\.json$/, null]]) {
+  for (const [a, name, head] of [['png', /\.png$/, [137, 80, 78, 71]], ['shot', /\.png$/, [137, 80, 78, 71]], ['dae', /\.zip$/, [80, 75, 3, 4]], ['glb', /\.zip$/, [80, 75, 3, 4]], ['dxf', /\.zip$/, [80, 75, 3, 4]], ['backup', /\.json$/, null]]) {
     const n = await frame.evaluate(() => saved.length);
     await frame.locator('header [data-a=exports]').click();
     await expect(frame.locator('#menu [data-a=print], #menu [data-a=shotShare]')).toHaveCount(0);
@@ -87,7 +87,7 @@ for (const [kind, single] of [['아티팩트', false], ['한 파일', true]]) te
   await frame.locator('#start button:not([data-a])').click();
   await frame.locator('header [data-a=exports]').click();
   await expect(frame.locator('#menu')).toContainText('파일을 저장할 수 없습니다');
-  await expect(frame.locator('#menu :is([data-a=backup], [data-a=png], [data-a=dae])')).toHaveCount(0);
+  await expect(frame.locator('#menu :is([data-a=backup], [data-a=png], [data-a=dae], [data-a=glb], [data-a=dxf])')).toHaveCount(0);
   await expect(frame.locator('#menu [data-a=share]')).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -102,7 +102,7 @@ test('한 파일: 내려받아 바로 열어도(file://) 켜지고 파일을 그
   await page.locator('#start [name=w]').fill('5100');
   await page.locator('#start [data-a=start]').click();
   await page.locator('#pbody [data-a=add]').first().click();
-  for (const [a, name] of [['dae', '내_방.dae'], ['png', '내_방.png']]) {
+  for (const [a, name] of [['dae', '내_방.dae'], ['glb', '내_방.glb'], ['png', '내_방.png']]) {
     await page.locator('header [data-a=exports]').click();
     await expect(page.locator('#menu [data-a=print]')).toBeVisible();
     const [file] = await Promise.all([page.waitForEvent('download'), page.locator(`#menu [data-a=${a}]`).click()]);
